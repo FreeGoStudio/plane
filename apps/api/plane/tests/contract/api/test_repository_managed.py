@@ -12,6 +12,7 @@ from django.utils import timezone
 from plane.db.models import (
     CompanyAccount,
     ManagedRepositoryConnection,
+    ManagedGitReadConnection,
     RepositorySelection,
     ProjectRepository,
     ProjectMember,
@@ -33,6 +34,7 @@ class GitLab:
 
     def __init__(self, user, provider):
         self.user, self.provider, self.tokens = user, provider, {}
+        self.expected_scope = "read_api"
         self.created, self.lose_response, self.revoked = 0, False, []
 
     def call(self, method, path, **kwargs):
@@ -48,7 +50,7 @@ class GitLab:
         if path == "users/42/personal_access_tokens":
             self.created += 1
             data = kwargs["json"]
-            assert data["scopes"] == ["read_api"]
+            assert data["scopes"] == [self.expected_scope]
             token = {
                 **data,
                 "id": self.created,
@@ -269,3 +271,27 @@ def test_transient_rotation_failure_keeps_current_token(world, managed):
         process_connection(row.pk, client)
     assert selected_credential(world[0], world[2])[1] == "private-1"
     assert client.revoked == []
+
+
+def test_personal_git_read_is_independent_and_on_demand(world, managed):
+    client, api = managed
+    alice, _, repo, *_ = world
+    process_connection(api.pk, client)
+    with pytest.raises(RepositoryError, match="repository_connection_pending"):
+        managed_credential(alice, repo, None, wait_seconds=0, git_read=True)
+    git = ManagedGitReadConnection.objects.get(owner=alice, instance=repo.instance)
+    client.expected_scope = "read_repository"
+    process_connection(git.pk, client, ManagedGitReadConnection)
+    cred = managed_credential(alice, repo, None, git_read=True)
+    assert cred.kind == "managed_git"
+    assert unseal(cred) == "private-2"
+    assert "private-2" not in cred.encrypted_material
+    api.refresh_from_db()
+    assert api.credential_id != cred.pk
+    assert selected_credential(alice, repo)[0].pk == api.credential_id
+    process_connection(git.pk, client, ManagedGitReadConnection)
+    assert client.created == 2
+    client.tokens[2]["revoked"] = True
+    process_connection(git.pk, client, ManagedGitReadConnection)
+    with pytest.raises(RepositoryError, match="repository_connection_disabled"):
+        managed_credential(alice, repo, None, git_read=True)

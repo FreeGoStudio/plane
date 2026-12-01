@@ -25,6 +25,7 @@ from plane.db.models import (
     RepositorySelection,
     RepositoryAccessAudit,
     ManagedRepositoryConnection,
+    ManagedGitReadConnection,
     RepositoryConnectionOptOut,
     ProjectMember,
     Project,
@@ -119,6 +120,8 @@ def chosen(user, instance, data):
         owner=user,
         instance=instance,
     )
+    if credential.kind == "managed_git":
+        raise VaultError("credential_unavailable")
     if credential.kind == "oauth":
         from .repository_connection import usable_connection
 
@@ -220,7 +223,7 @@ class RepositoryCredentials(RepositoryAPI):
             row = get_object_or_404(
                 RepositoryCredential.objects.select_for_update(), pk=pk, owner=request.user, instance__provider="gitlab"
             )
-            if row.kind == "managed_pat":
+            if row.kind in ("managed_pat", "managed_git"):
                 raise serializers.ValidationError("Managed credentials cannot be edited")
             if row.revoked_at or (data.get("instance_id") and data["instance_id"] != row.instance_id):
                 raise serializers.ValidationError("Revoked credentials and credential instances cannot be changed")
@@ -244,9 +247,10 @@ class RepositoryCredentials(RepositoryAPI):
         if pk is None:
             raise MethodNotAllowed("DELETE")
         row = get_object_or_404(RepositoryCredential, owner=request.user, pk=pk)
-        ManagedRepositoryConnection.objects.filter(owner=request.user, credential=row).update(
-            status="revoked", next_attempt_at=timezone.now()
+        connections = (
+            ManagedGitReadConnection.objects if row.kind == "managed_git" else ManagedRepositoryConnection.objects
         )
+        connections.filter(owner=request.user, credential=row).update(status="revoked", next_attempt_at=timezone.now())
         row.revoked_at, row.encrypted_material, row.validation_status = timezone.now(), "", "revoked"
         row.save(update_fields=["revoked_at", "encrypted_material", "validation_status", "updated_at"])
         self.credential = row
@@ -476,7 +480,7 @@ class ProjectRepositoryConnections(RepositoryAccess):
             hosts = hosts.filter(pk__in=ProjectRepository.objects.filter(project=project).values("instance_id"))
         credentials = RepositoryCredential.objects.filter(
             owner=request.user, revoked_at__isnull=True, instance__in=hosts
-        )
+        ).exclude(kind="managed_git")
         from .repository_oauth import oauth_config
 
         def host_data(host):

@@ -8,6 +8,7 @@ import { Server, type Tool } from "@modelcontextprotocol/server";
 import { NodeStreamableHTTPServerTransport, hostHeaderValidation } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import { Plane, PlaneError, inputs, invoke, transport } from "./core.js";
+import { forwardGitRead } from "./git-read.js";
 import { Vault } from "./vault.js";
 const descriptions: Record<keyof typeof inputs, string> = {
   configure_requirement_review:
@@ -74,7 +75,7 @@ export const tools: Tool[] = Object.entries(inputs).map(([name, schema]) => ({
   inputSchema: z.toJSONSchema(schema, { io: "input" }) as Tool["inputSchema"],
 }));
 /** One SDK protocol instance per stateless request, with no cross-user auth context. */
-export function createGateway(plane: Plane, issuer: string, resource: string) {
+export function createGateway(plane: Plane, issuer: string, resource: string, ca?: string) {
   const validateHost = hostHeaderValidation([new URL(resource).hostname, "127.0.0.1", "gateway"]);
   return createServer(async (req, res) => {
     if (!validateHost(req, res)) return;
@@ -101,6 +102,14 @@ export function createGateway(plane: Plane, issuer: string, resource: string) {
           bearer_methods_supported: ["header"],
         })
       );
+      return;
+    }
+    if (url.pathname.startsWith("/mcp/git/")) {
+      if (req.headers.origin && req.headers.origin !== issuer) {
+        res.writeHead(403).end();
+        return;
+      }
+      await forwardGitRead(req, res, plane, ca);
       return;
     }
     if (url.pathname !== "/mcp" && url.pathname !== "/mcp/") {
@@ -169,7 +178,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     transport(process.env.PLANE_CA_FILE ? readFileSync(process.env.PLANE_CA_FILE, "utf8") : undefined),
     process.env.PLANE_PUBLIC_URL
   );
-  const server = createGateway(plane, required("GATEWAY_ISSUER"), required("GATEWAY_RESOURCE"));
+  const server = createGateway(
+    plane,
+    required("GATEWAY_ISSUER"),
+    required("GATEWAY_RESOURCE"),
+    process.env.PLANE_CA_FILE ? readFileSync(process.env.PLANE_CA_FILE, "utf8") : undefined
+  );
   server.listen(8001, "0.0.0.0");
   process.on("SIGTERM", () =>
     server.close(() => {

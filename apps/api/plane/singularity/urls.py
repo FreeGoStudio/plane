@@ -7,6 +7,7 @@ from . import api, auth_views
 from .wbs import WbsAPI
 from .requirement_review_api import RequirementReviewAPI, RequirementPushWebhook, RequirementAdoptionGate
 from .company_views import company_account
+from .repository_git import BoundGitRead
 from .repository_views import repository_settings
 from .repository_api import RepositoryInstances, RepositoryCredentials, ProjectRepositories, RepositoryAccess
 from .repository_api import ProjectRepositoryConnections, DelegatedRepositoryRead
@@ -58,6 +59,8 @@ urlpatterns = [
     path(base + "repositories/<uuid:pk>/members/<uuid:user_id>/", RepositoryMembers.as_view()),
     path(base + "bound-repositories/<str:role>/", BoundRepositoryRead.as_view()),
     path(base + "bound-repositories/<str:role>/<str:operation>/", BoundRepositoryRead.as_view()),
+    path(base + "git/<str:role>/<uuid:repository_id>.git/info/refs", BoundGitRead.as_view()),
+    path(base + "git/<str:role>/<uuid:repository_id>.git/git-upload-pack", BoundGitRead.as_view()),
     path(base + "ai-bound-repositories/<str:role>/", DelegatedBoundRepositoryRead.as_view()),
     path(base + "ai-bound-repositories/<str:role>/<str:operation>/", DelegatedBoundRepositoryRead.as_view()),
     path(base + "ai-repositories/<uuid:pk>/tree/", DelegatedRepositoryRead.as_view(), {"operation": "tree"}),

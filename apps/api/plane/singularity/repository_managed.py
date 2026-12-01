@@ -17,6 +17,7 @@ from django.utils import timezone
 from plane.db.models import (
     CompanyAccount,
     ManagedRepositoryConnection,
+    ManagedGitReadConnection,
     RepositoryConnectionOptOut,
     RepositoryCredential,
     RepositorySelection,
@@ -50,7 +51,7 @@ def account_for(owner, instance):
     ).first()
 
 
-def managed_credential(owner, repository, selection, wait_seconds=12):
+def managed_credential(owner, repository, selection, wait_seconds=12, *, git_read=False, select=True):
     """No admin token or GitLab mutation runs in the HTTP/MCP process."""
     if not managed_instance(repository.instance):
         return None
@@ -66,7 +67,8 @@ def managed_credential(owner, repository, selection, wait_seconds=12):
         selection.credential.owner_id != owner.pk or selection.credential.instance_id != repository.instance_id
     ):
         raise VaultError("credential_unavailable")
-    row, _ = ManagedRepositoryConnection.objects.get_or_create(
+    connections = ManagedGitReadConnection.objects if git_read else ManagedRepositoryConnection.objects
+    row, _ = connections.get_or_create(
         owner=owner,
         instance=repository.instance,
         defaults={"external_actor_id": str(account.external_id)},
@@ -85,6 +87,8 @@ def managed_credential(owner, repository, selection, wait_seconds=12):
             require_owner(credential, owner)
             if credential.owner_id != owner.pk or credential.instance_id != repository.instance_id:
                 raise VaultError("credential_unavailable")
+            if git_read or not select:
+                return credential
             # Opt-out is checked again to avoid undoing a concurrent disconnect.
             with transaction.atomic():
                 locked = ManagedRepositoryConnection.objects.select_for_update().get(pk=row.pk)
@@ -97,7 +101,7 @@ def managed_credential(owner, repository, selection, wait_seconds=12):
                     owner=owner, repository=repository, defaults={"credential": credential, "anonymous": False}
                 )
             return credential
-        ManagedRepositoryConnection.objects.filter(pk=row.pk, status="ready").update(next_attempt_at=timezone.now())
+        connections.filter(pk=row.pk, status="ready").update(next_attempt_at=timezone.now())
         if time.monotonic() >= deadline or row.status == "error":
             raise RepositoryError(row.error_code or "repository_connection_pending", 503)
         time.sleep(0.25)
@@ -194,7 +198,7 @@ def cleanup_pending(row, client):
 
 def disable(row, client, status="disabled"):
     with transaction.atomic():
-        row = ManagedRepositoryConnection.objects.select_for_update().get(pk=row.pk)
+        row = type(row).objects.select_for_update().get(pk=row.pk)
         row.status, row.error_code = status, ""
         if row.remote_token_id and row.remote_token_id not in row.retired_token_ids:
             row.retired_token_ids.append(row.remote_token_id)
@@ -207,12 +211,12 @@ def disable(row, client, status="disabled"):
     cleanup(row, client)
 
 
-def process_connection(pk, client):
+def process_connection(pk, client, model=ManagedRepositoryConnection):
     """Reconcile response loss, verify identity, replace before retiring old PAT."""
     with issuance_lock(pk) as acquired:
         if not acquired:
             return
-        row = ManagedRepositoryConnection.objects.select_related("owner", "instance", "credential").get(pk=pk)
+        row = model.objects.select_related("owner", "instance", "credential").get(pk=pk)
         try:
             if not managed_instance(row.instance) or row.instance.api_url.rstrip("/") != client.base + "/api/v4":
                 raise CompanyError("managed_instance_mismatch")
@@ -244,7 +248,7 @@ def process_connection(pk, client):
                     disable(row, client, "revoked")
                     return
                 if str(current.get("user_id")) != row.external_actor_id or set(current.get("scopes", [])) != {
-                    "read_api"
+                    row.scope
                 }:
                     raise CompanyError("managed_token_identity_mismatch")
                 renewal_window = min(timedelta(days=7), timedelta(days=days) / 4)
@@ -266,12 +270,12 @@ def process_connection(pk, client):
             token = client.call(
                 "POST",
                 f"users/{account.external_id}/personal_access_tokens",
-                json={"name": row.pending_name, "scopes": ["read_api"], "expires_at": expiry.isoformat()},
+                json={"name": row.pending_name, "scopes": [row.scope], "expires_at": expiry.isoformat()},
             )
             if (
                 not token.get("token")
                 or str(token.get("user_id")) != row.external_actor_id
-                or set(token.get("scopes", [])) != {"read_api"}
+                or set(token.get("scopes", [])) != {row.scope}
             ):
                 raise CompanyError("invalid_managed_token_response")
             expires_at = datetime.combine(
@@ -280,7 +284,7 @@ def process_connection(pk, client):
             if expires_at <= timezone.now():
                 raise CompanyError("invalid_managed_token_expiry")
             with transaction.atomic():
-                locked = ManagedRepositoryConnection.objects.select_for_update().get(pk=row.pk)
+                locked = model.objects.select_for_update().get(pk=row.pk)
                 current_owner = User.objects.get(pk=row.owner_id)
                 current_account = account_for(current_owner, row.instance)
                 if (
@@ -291,9 +295,13 @@ def process_connection(pk, client):
                     revoke(client, token["id"])
                     return
                 credential = row.credential or RepositoryCredential(
-                    owner=row.owner, instance=row.instance, kind="managed_pat"
+                    owner=row.owner,
+                    instance=row.instance,
+                    kind="managed_git" if row.scope == "read_repository" else "managed_pat",
                 )
-                credential.label = "Plane managed GitLab read access"
+                credential.label = (
+                    "Plane managed Git clone" if row.scope == "read_repository" else "Plane managed GitLab read access"
+                )
                 credential.external_actor_id = row.external_actor_id
                 credential.external_actor_label = remote.get("username", "")
                 credential.expires_at, credential.validated_at = expires_at, timezone.now()
@@ -306,14 +314,15 @@ def process_connection(pk, client):
                 row.status, row.error_code, row.pending_name = "ready", "", ""
                 row.next_attempt_at = timezone.now() + timedelta(minutes=5)
                 row.save()
-                blocked = RepositoryConnectionOptOut.objects.filter(owner=row.owner).values("repository_id")
-                RepositorySelection.objects.filter(
-                    owner=row.owner,
-                    repository__instance=row.instance,
-                    credential__owner=row.owner,
-                    credential__kind="oauth",
-                    credential__external_actor_id=row.external_actor_id,
-                ).exclude(repository_id__in=blocked).update(credential=credential)
+                if row.scope == "read_api":
+                    blocked = RepositoryConnectionOptOut.objects.filter(owner=row.owner).values("repository_id")
+                    RepositorySelection.objects.filter(
+                        owner=row.owner,
+                        repository__instance=row.instance,
+                        credential__owner=row.owner,
+                        credential__kind="oauth",
+                        credential__external_actor_id=row.external_actor_id,
+                    ).exclude(repository_id__in=blocked).update(credential=credential)
                 RepositoryAccessAudit.objects.create(
                     owner=row.owner,
                     credential=credential,
@@ -324,7 +333,7 @@ def process_connection(pk, client):
             cleanup(row, client)
         except (CompanyError, VaultError, ValueError, KeyError, TypeError) as error:
             code = str(error) if isinstance(error, (CompanyError, VaultError)) else "invalid_managed_token_response"
-            ManagedRepositoryConnection.objects.filter(pk=pk).exclude(status__in=["disabled", "revoked"]).update(
+            model.objects.filter(pk=pk).exclude(status__in=["disabled", "revoked"]).update(
                 status="error", error_code=code, next_attempt_at=timezone.now() + timedelta(seconds=30)
             )
 
@@ -332,8 +341,9 @@ def process_connection(pk, client):
 def maintain_connections(client):
     if not settings.SINGULARITY_MANAGED_REPOSITORY_TOKENS:
         return
-    rows = ManagedRepositoryConnection.objects.filter(
-        Q(next_attempt_at__lte=timezone.now()) | Q(owner__is_active=False)
-    ).exclude(status__in=["disabled", "revoked"], remote_token_id__isnull=True, retired_token_ids=[], pending_name="")
-    for pk in list(rows.order_by("next_attempt_at").values_list("pk", flat=True)[:100]):
-        process_connection(pk, client)
+    for model in (ManagedRepositoryConnection, ManagedGitReadConnection):
+        rows = model.objects.filter(Q(next_attempt_at__lte=timezone.now()) | Q(owner__is_active=False)).exclude(
+            status__in=["disabled", "revoked"], remote_token_id__isnull=True, retired_token_ids=[], pending_name=""
+        )
+        for pk in list(rows.order_by("next_attempt_at").values_list("pk", flat=True)[:100]):
+            process_connection(pk, client, model)

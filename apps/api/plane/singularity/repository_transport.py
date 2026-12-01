@@ -61,13 +61,10 @@ class RepositoryTransport:
     def post(self, path, body):
         return self.request("POST", path, body=body)
 
-    def request(self, method, path, params=None, body=None, success_statuses=(200,), json_body=False):
-        """Resolve once, validate every address, pin the connection; never redirect."""
+    def pinned_pool(self):
         url, networks = validate_instance(self.instance)
         if not self.instance.enabled:
             raise RepositoryError("instance_disabled", 403)
-        if not path.startswith("/") or path.startswith("//") or any(c in path for c in "?#\r\n\\"):
-            raise RepositoryError("invalid_api_path")
         port = url.port or (443 if url.scheme == "https" else 80)
         try:
             addresses = list(
@@ -87,16 +84,6 @@ class RepositoryTransport:
                 or (not ip.is_global and not any(ip in network for network in networks))
             ):
                 raise RepositoryError("address_not_allowed", 403)
-        headers = {
-            "Host": url.netloc,
-            "Accept": "application/json",
-            "User-Agent": "Singularity-Repository-Reader",
-            "Accept-Encoding": "identity",
-        }
-        if self.token:
-            headers["Authorization"] = "Bearer " + self.token
-        if body is not None:
-            headers["Content-Type"] = "application/json" if json_body else "application/x-www-form-urlencoded"
         options = dict(timeout=urllib3.Timeout(connect=5, read=20), retries=False)
         if url.scheme == "https":
             pool = urllib3.HTTPSConnectionPool(
@@ -110,6 +97,23 @@ class RepositoryTransport:
             )
         else:
             pool = urllib3.HTTPConnectionPool(addresses[0], port=port, **options)
+        return url, pool
+
+    def request(self, method, path, params=None, body=None, success_statuses=(200,), json_body=False):
+        """Resolve once, validate every address, pin the connection; never redirect."""
+        if not path.startswith("/") or path.startswith("//") or any(c in path for c in "?#\r\n\\"):
+            raise RepositoryError("invalid_api_path")
+        url, pool = self.pinned_pool()
+        headers = {
+            "Host": url.netloc,
+            "Accept": "application/json",
+            "User-Agent": "Singularity-Repository-Reader",
+            "Accept-Encoding": "identity",
+        }
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        if body is not None:
+            headers["Content-Type"] = "application/json" if json_body else "application/x-www-form-urlencoded"
         target = url.path.rstrip("/") + path
         if params:
             target += "?" + urlencode(params, doseq=True)

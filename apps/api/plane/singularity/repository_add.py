@@ -87,6 +87,7 @@ def available_credentials(owner, instance=None):
     """Return usable choices, grouping OAuth sessions for the same host/account only."""
     rows = (
         RepositoryCredential.objects.filter(owner=owner, revoked_at__isnull=True, instance__provider="gitlab")
+        .exclude(kind="managed_git")
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()) | Q(kind="oauth"))
         .order_by("-validated_at", "-created_at", "id")
     )

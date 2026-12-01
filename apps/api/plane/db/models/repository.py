@@ -183,7 +183,7 @@ class RepositoryOAuthApplication(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
-class ManagedRepositoryConnection(models.Model):
+class ManagedConnectionFields(models.Model):
     """Durable owner-scoped PAT issuance/renewal; plaintext remains in the vault."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -200,8 +200,24 @@ class ManagedRepositoryConnection(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        abstract = True
+
+
+class ManagedRepositoryConnection(ManagedConnectionFields):
+    scope = "read_api"
+
+    class Meta:
         constraints = [
             models.UniqueConstraint(fields=["owner", "instance"], name="unique_managed_repository_connection")
+        ]
+
+
+class ManagedGitReadConnection(ManagedConnectionFields):
+    scope = "read_repository"
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "instance"], name="unique_managed_git_read_connection")
         ]
 
 

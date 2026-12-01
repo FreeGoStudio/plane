@@ -11,7 +11,10 @@ ROLES = ("documentation", "prototype")
 
 
 def repository_identity(row):
+    from .repository_managed import managed_instance
+
     return {
+        "managed_git_read": managed_instance(row.instance),
         "repository_id": str(row.pk),
         "instance_id": str(row.instance_id),
         "external_id": row.external_id,

@@ -107,6 +107,7 @@ from .repository import (
     RepositoryInstance,
     RepositoryOAuthApplication,
     ManagedRepositoryConnection,
+    ManagedGitReadConnection,
     RepositoryConnectionOptOut,
     ProjectRepository,
     ProjectRepositoryBinding,
