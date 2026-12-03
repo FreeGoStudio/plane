@@ -439,7 +439,7 @@ def test_dispatch_failure_persists_and_recovers(review):
     dispatch_pending(task)
     row.refresh_from_db()
     assert row.error == "dispatch_unavailable"
-    row.dispatch_at = timezone.now() - timedelta(minutes=7)
+    row.dispatch_at = timezone.now() - timedelta(minutes=10)
     row.save()
     task.run.side_effect = None
     task.run.return_value.workflow_run_id = "hatchet-run"
@@ -686,3 +686,65 @@ def test_merge_gate_accepts_only_verified_merge_source_and_exact_old_target(revi
     review[1].resolve.return_value = ({}, "", "d" * 40)
     with patch("plane.singularity.requirement_review_api.provider_for", return_value=review[1]):
         assert client.post(url, payload, content_type="application/json", **headers).status_code == 403
+
+
+def test_long_review_keeps_lease_and_completes_after_old_deadline(review):
+    row = capture(review[0])
+    started = timezone.now()
+
+    def slow_model(snapshot):
+        row.refresh_from_db()
+        assert row.lease_until == started + timedelta(seconds=480)
+        with patch("django.utils.timezone.now", return_value=started + timedelta(seconds=189)):
+            with pytest.raises(RuntimeError, match="already leased"):
+                execute(row.pk, "duplicate-after-old-http-deadline")
+        return result()
+
+    with (
+        patch("django.utils.timezone.now", return_value=started),
+        patch("plane.singularity.requirement_review_generation.generate", side_effect=slow_model),
+    ):
+        execute(row.pk, "long-review")
+    row.refresh_from_db()
+    assert row.status == "completed" and row.attempts == 1 and row.lease_until is None
+
+
+def test_expired_review_waits_for_redispatch_budget_then_recovers(review):
+    row = capture(review[0])
+    started = timezone.now()
+    row.status = "running"
+    row.attempts = 1
+    row.dispatch_at = started
+    row.lease_until = started + timedelta(seconds=480)
+    row.save()
+    task = Mock()
+    with patch("django.utils.timezone.now", return_value=started + timedelta(seconds=481)):
+        dispatch_pending(task)
+    task.run.assert_not_called()
+    with patch("django.utils.timezone.now", return_value=started + timedelta(seconds=541)):
+        dispatch_pending(task)
+    task.run.assert_called_once()
+
+
+def test_model_http_budget_preserves_slow_response_window(tmp_path, monkeypatch):
+    from plane.singularity.requirement_review_generation import generate
+    from plane.singularity.requirement_review_timing import (
+        MODEL_CONNECT_TIMEOUT_SECONDS,
+        MODEL_READ_TIMEOUT_SECONDS,
+        EXECUTION_TIMEOUT_SECONDS,
+        LEASE_SECONDS,
+        REDISPATCH_SECONDS,
+    )
+
+    key = tmp_path / "model-key"
+    key.write_text("test-only-key")
+    monkeypatch.setenv("DOCUMENT_REVIEW_MODEL_KEY_FILE", str(key))
+    response = Mock()
+    response.json.return_value = {"status": "incomplete"}
+    with patch("plane.singularity.requirement_review_generation.requests.post", return_value=response) as post:
+        with pytest.raises(ValueError, match="model_incomplete"):
+            generate({"basis": {"title": "Login", "description_html": "AC1: Login"}, "documents": {"prd.md": "Login"}})
+    assert post.call_args.kwargs["timeout"] == (10, 360)
+    assert 189 < MODEL_READ_TIMEOUT_SECONDS
+    assert MODEL_CONNECT_TIMEOUT_SECONDS + MODEL_READ_TIMEOUT_SECONDS < EXECUTION_TIMEOUT_SECONDS
+    assert EXECUTION_TIMEOUT_SECONDS < LEASE_SECONDS < REDISPATCH_SECONDS

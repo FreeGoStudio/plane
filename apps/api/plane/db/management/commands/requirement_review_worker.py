@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from plane.db.models import RequirementReviewRun
 from plane.singularity.requirement_review import poll_one
 from plane.singularity.requirement_review_generation import execute
+from plane.singularity.requirement_review_timing import EXECUTION_TIMEOUT_SECONDS, REDISPATCH_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,9 @@ def dispatch_pending(task):
             RequirementReviewRun.objects.select_for_update(skip_locked=True)
             .filter(status__in=["queued", "running"], attempts__lt=3)
             .exclude(merge_request={})
-            .filter(Q(dispatch_at__isnull=True) | Q(dispatch_at__lt=timezone.now() - timedelta(minutes=6)))
+            .filter(
+                Q(dispatch_at__isnull=True) | Q(dispatch_at__lt=timezone.now() - timedelta(seconds=REDISPATCH_SECONDS))
+            )
             .filter(Q(lease_until__isnull=True) | Q(lease_until__lt=timezone.now()))
             .order_by("created_at")
             .first()
@@ -59,7 +62,7 @@ class Command(BaseCommand):
         @hatchet.task(
             name="plane-requirement-document-review",
             input_validator=RunInput,
-            execution_timeout=timedelta(minutes=3),
+            execution_timeout=timedelta(seconds=EXECUTION_TIMEOUT_SECONDS),
             schedule_timeout=timedelta(minutes=5),
             retries=2,
             backoff_factor=2,

@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import Field
 from plane.db.models import RequirementReviewRun
+from .requirement_review_timing import MODEL_CONNECT_TIMEOUT_SECONDS, MODEL_READ_TIMEOUT_SECONDS, LEASE_SECONDS
 from .wbs_generation import StrictModel
 from .wbs import digest
 from .requirement_review import current_input
@@ -154,7 +155,7 @@ def generate(snapshot):
                 }
             },
         },
-        timeout=120,
+        timeout=(MODEL_CONNECT_TIMEOUT_SECONDS, MODEL_READ_TIMEOUT_SECONDS),
     )
     response.raise_for_status()
     data = response.json()
@@ -203,7 +204,7 @@ def execute(run_id, hatchet_run_id):
             return {"run_id": str(row.pk), "status": "failed"}
         row.status, row.execution_token = "running", token
         row.attempts += 1
-        row.lease_until = timezone.now() + timedelta(minutes=4)
+        row.lease_until = timezone.now() + timedelta(seconds=LEASE_SECONDS)
         row.hatchet_run_id = str(hatchet_run_id)
         row.save()
     try:
