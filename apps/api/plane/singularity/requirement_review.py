@@ -320,6 +320,7 @@ def current_input(row):
 
 @transaction.atomic
 def retry_run(user, row, key):
+    """Retry immutable input with a new publication state, preserving the parent report."""
     require_member(user, row.config.issue.project, True)
     current_input(row)
     if row.status != "failed":
@@ -333,7 +334,7 @@ def retry_run(user, row, key):
             "source_sha": row.source_sha,
             "snapshot": row.snapshot,
             "input_digest": row.input_digest,
-            "merge_request": row.merge_request,
+            "merge_request": {k: v for k, v in row.merge_request.items() if k != "reported"},
             "retry_of": row,
         },
     )
@@ -370,7 +371,7 @@ def rereview_run(user, row, key):
         source_sha=row.source_sha,
         snapshot=snapshot,
         input_digest=digest(snapshot),
-        merge_request=row.merge_request,
+        merge_request={k: v for k, v in row.merge_request.items() if k != "reported"},
         retry_of=row,
     )
 

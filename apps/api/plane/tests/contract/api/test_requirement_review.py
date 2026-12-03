@@ -748,3 +748,44 @@ def test_model_http_budget_preserves_slow_response_window(tmp_path, monkeypatch)
     assert 189 < MODEL_READ_TIMEOUT_SECONDS
     assert MODEL_CONNECT_TIMEOUT_SECONDS + MODEL_READ_TIMEOUT_SECONDS < EXECUTION_TIMEOUT_SECONDS
     assert EXECUTION_TIMEOUT_SECONDS < LEASE_SECONDS < REDISPATCH_SECONDS
+
+
+@pytest.mark.parametrize("kind", ["retry", "rereview"])
+@pytest.mark.parametrize("verdict,expected", [("passed", "success"), ("insufficient_information", "failed")])
+def test_new_review_publishes_own_status_without_inheriting_parent_marker(review, kind, verdict, expected):
+    from plane.singularity.requirement_review import rereview_run
+    from plane.singularity.requirement_merge_request import report_one
+
+    parent = ready(review)
+    parent.status = "failed" if kind == "retry" else "completed"
+    parent.merge_request = {**parent.merge_request, "reported": "failed"}
+    parent.save()
+    create = retry_run if kind == "retry" else rereview_run
+    row = create(review[0].owner, parent, "fresh-publication")
+    assert row.source_sha == parent.source_sha
+    assert row.merge_request == {k: v for k, v in parent.merge_request.items() if k != "reported"}
+    row.status, row.result = "completed", result(verdict)
+    row.save()
+    http = Mock()
+    with patch("plane.singularity.requirement_merge_request.transport", return_value=http):
+        http.request.side_effect = RuntimeError("temporary remote failure")
+        with pytest.raises(RuntimeError, match="temporary remote failure"):
+            report_one()
+        row.refresh_from_db()
+        assert "reported" not in row.merge_request
+        http.request.side_effect = None
+        report_one()
+        assert http.request.call_args.args[1] == "/projects/22/statuses/" + row.source_sha
+        body = http.request.call_args.kwargs["body"]
+        assert body["name"] == "requirement-review/" + str(row.pk)
+        assert body["description"] == "Plane document review: " + verdict
+        assert body["state"] == expected
+        http.reset_mock()
+        repeated = create(review[0].owner, parent, "fresh-publication")
+        assert repeated.pk == row.pk and repeated.merge_request["reported"] == expected
+        report_one()
+        http.request.assert_not_called()
+    row.refresh_from_db()
+    parent.refresh_from_db()
+    assert row.merge_request["reported"] == expected
+    assert parent.merge_request["reported"] == "failed"
