@@ -17,6 +17,7 @@ type Member = {
   external_user_id: string | null;
   access_override: number | null;
   default_access: number;
+  desired_access: number;
   applied_access: number | null;
   effective_access: number | null;
   direct_access: number | null;
@@ -176,6 +177,10 @@ export function RepositoryMemberPermissions({
         >
           <div className="min-w-0 grow">
             <strong>{member.display_name}</strong>
+            <p>
+              {t("repository_ui.business_roles.desired_access")}: {member.desired_access}
+              {member.access_override !== null && ` · ${t("repository_ui.business_roles.override")}`}
+            </p>
             <p>
               {label(member.status)} · {t("repository_ui.effective_access")}: {member.effective_access ?? "—"}
             </p>

@@ -15,6 +15,7 @@ import type {
   IProjectUserPropertiesResponse,
   IUserLite,
   TProjectMembership,
+  TProjectBusinessRole,
 } from "@plane/types";
 // plane web imports
 import type { RootStore } from "@/store/root.store";
@@ -75,6 +76,12 @@ export interface IBaseProjectMemberStore {
     data: IProjectBulkAddFormData
   ) => Promise<TProjectMembership[]>;
   // crud actions
+  updateMemberBusinessRoles: (
+    workspaceSlug: string,
+    projectId: string,
+    userId: string,
+    roles: TProjectBusinessRole[]
+  ) => Promise<void>;
   updateMemberRole: (
     workspaceSlug: string,
     projectId: string,
@@ -120,6 +127,7 @@ export class BaseProjectMemberStore implements IBaseProjectMemberStore {
       updateProjectUserProperties: action,
       bulkAddMembersToProject: action,
       updateMemberRole: action,
+      updateMemberBusinessRoles: action,
       removeMemberFromProject: action,
     });
     // root store
@@ -221,6 +229,7 @@ export class BaseProjectMemberStore implements IBaseProjectMemberStore {
       id: projectMember.id,
       role: projectMember.role,
       original_role: projectMember.original_role,
+      business_roles: projectMember.business_roles,
       member: {
         ...userDetails,
         joining_date: projectMember.created_at ?? undefined,
@@ -274,6 +283,7 @@ export class BaseProjectMemberStore implements IBaseProjectMemberStore {
       id: projectMember.id,
       role: projectMember.role,
       original_role: projectMember.original_role,
+      business_roles: projectMember.business_roles,
       member: {
         ...userDetails,
         joining_date: projectMember.created_at ?? undefined,
@@ -340,12 +350,28 @@ export class BaseProjectMemberStore implements IBaseProjectMemberStore {
     role;
 
   /**
-   * @description update the role of a member in a project
+   * @description Save business roles without changing the member's Plane permissions.
    * @param workspaceSlug
    * @param projectId
    * @param userId
-   * @param data
+   * @param roles
    */
+  updateMemberBusinessRoles = async (
+    workspaceSlug: string,
+    projectId: string,
+    userId: string,
+    roles: TProjectBusinessRole[]
+  ) => {
+    const membership = this.getProjectMembershipByUserId(userId, projectId);
+    if (!membership?.id) throw new Error("Member not found");
+    const response = await this.projectMemberService.updateProjectMember(workspaceSlug, projectId, membership.id, {
+      business_roles: roles,
+    });
+    runInAction(() => {
+      set(this.projectMemberMap, [projectId, userId, "business_roles"], response.business_roles ?? []);
+    });
+  };
+
   updateMemberRole = async (workspaceSlug: string, projectId: string, userId: string, role: EUserProjectRoles) => {
     const memberDetails = this.getProjectMemberDetails(userId, projectId);
     if (!memberDetails || !memberDetails?.id) throw new Error("Member not found");

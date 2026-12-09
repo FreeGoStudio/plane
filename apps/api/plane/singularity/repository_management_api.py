@@ -12,7 +12,8 @@ from plane.db.models import ProjectRepository, RepositoryProvisioning, Repositor
 from .repository_api import RepositoryAPI, StrictSerializer, validated
 from .repository_transport import RepositoryError
 from .repository_management import (
-    ROLE_ACCESS,
+    default_repository_access,
+    desired_repository_access,
     active_members,
     external_user,
     event,
@@ -72,7 +73,13 @@ class RepositoryMembers(RepositoryAPI):
                     "plane_role": member.role if member else None,
                     "external_user_id": grant.external_user_id if grant else external_user(user, repository.instance),
                     "access_override": grant.access_override if grant else None,
-                    "default_access": ROLE_ACCESS.get(member.role, 0) if member else 0,
+                    "business_roles": member.business_roles if member else [],
+                    "default_access": default_repository_access(member, repository),
+                    "desired_access": (
+                        desired_repository_access(member, repository, grant)
+                        if grant
+                        else default_repository_access(member, repository)
+                    ),
                     "applied_access": grant.applied_access if grant else None,
                     "effective_access": grant.effective_access if grant else None,
                     "direct_access": grant.direct_access if grant else None,

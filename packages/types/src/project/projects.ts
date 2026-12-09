@@ -92,9 +92,12 @@ export interface IProjectMemberLite {
   member_id: string;
 }
 
+export type TProjectBusinessRole = "product_manager" | "developer" | "tester";
+
 export type TProjectMembership = {
   member: string;
   role: TUserPermissions | EUserProjectRoles;
+  business_roles?: TProjectBusinessRole[];
 } & (
   | {
       id: string;

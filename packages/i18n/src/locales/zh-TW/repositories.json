@@ -120,6 +120,20 @@
       "new_authorization": "授權其他帳號",
       "disabled": "Repository disabled",
       "auto_instance": "自動辨識 GitLab 執行個體"
+    },
+    "business_roles": {
+      "title": "專案業務角色",
+      "product_manager": "產品經理",
+      "developer": "開發",
+      "tester": "測試",
+      "legacy": "沿用原權限",
+      "edit": "設定業務角色",
+      "hint": "按儲存庫用途映射 GitLab 預設權限；多角色取最高權限，個別成員的儲存庫權限覆寫優先。",
+      "admin_hint": "專案管理員繼續使用 Maintainer 權限，個別成員的儲存庫權限覆寫優先。",
+      "guest_hint": "訪客繼續使用 Reporter 權限，業務角色不會授予寫入權限；個別成員的儲存庫權限覆寫優先。",
+      "clear_hint": "清空角色將恢復原權限映射。儲存後，由儲存庫權限同步生效。",
+      "desired_access": "期望權限",
+      "override": "已套用儲存庫權限覆寫"
     }
   }
 }

@@ -12,13 +12,13 @@ import type { IWorkspaceMember, TProjectMembership } from "@plane/types";
 import { formatPreferredDate } from "@/helpers/home-datetime";
 // components
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
-import { AccountTypeColumn, NameColumn } from "@/components/project/settings/member-columns";
+import { AccountTypeColumn, BusinessRolesColumn, NameColumn } from "@/components/project/settings/member-columns";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions, useUserProfile } from "@/hooks/store/user";
 import type { IMemberFilters } from "@/store/member/utils";
 
-export interface RowData extends Pick<TProjectMembership, "original_role"> {
+export interface RowData extends Pick<TProjectMembership, "original_role" | "business_roles"> {
   member: IWorkspaceMember;
 }
 
@@ -29,7 +29,7 @@ type TUseProjectColumnsProps = {
 
 export const useProjectColumns = (props: TUseProjectColumnsProps) => {
   const { projectId, workspaceSlug } = props;
-  const { currentLocale } = useTranslation();
+  const { currentLocale, t } = useTranslation();
   // states
   const [removeMemberModal, setRemoveMemberModal] = useState<RowData | null>(null);
 
@@ -118,6 +118,18 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
       ),
       tdRender: (rowData: RowData) => (
         <AccountTypeColumn
+          rowData={rowData}
+          currentProjectRole={currentProjectRole}
+          projectId={projectId}
+          workspaceSlug={workspaceSlug}
+        />
+      ),
+    },
+    {
+      key: "Business Roles",
+      content: t("repository_ui.business_roles.title"),
+      tdRender: (rowData: RowData) => (
+        <BusinessRolesColumn
           rowData={rowData}
           currentProjectRole={currentProjectRole}
           projectId={projectId}

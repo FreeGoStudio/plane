@@ -33,6 +33,29 @@ from .repository_bindings import ROLES, binding_data
 from .repository_transport import RepositoryError, RepositoryTransport
 
 ROLE_ACCESS = {20: 40, 15: 30, 5: 20}
+BUSINESS_ROLE_ACCESS = {
+    "product_manager": {"documentation": 30, "prototype": 30, "development": 20},
+    "developer": {"documentation": 30, "prototype": 30, "development": 30},
+    "tester": {"documentation": 30, "prototype": 20, "development": 20},
+}
+
+
+def default_repository_access(member, repository):
+    """Business roles only refine ordinary members; admins/guests retain their mapping."""
+    if member is None:
+        return 0
+    if member.role != 15 or not member.business_roles:
+        return ROLE_ACCESS.get(member.role, 0)
+    return max(
+        (BUSINESS_ROLE_ACCESS.get(role, {}).get(repository.purpose, 0) for role in member.business_roles),
+        default=0,
+    )
+
+
+def desired_repository_access(member, repository, grant):
+    if member is None:
+        return 0
+    return grant.access_override if grant.access_override is not None else default_repository_access(member, repository)
 
 
 def event(project, operation, details, actor=None):
@@ -351,7 +374,8 @@ def sync_grant(grant, client, desired):
             raise RepositoryError("repository_permission_not_confirmed", 409)
         grant.managed, grant.applied_access = True, desired
         grant.direct_access = desired
-        grant.effective_access = max(desired, grant.effective_access)
+        effective = client.optional(root + "/all/" + suffix)
+        grant.effective_access = int((effective or {}).get("access_level", 0))
         grant.status, grant.error_code = "synced", ""
     grant.save()
 
@@ -378,10 +402,8 @@ def sync_members(row, client):
             )
             continue
         member = members.get(grant.user_id)
-        desired = (
-            (grant.access_override if grant.access_override is not None else ROLE_ACCESS.get(member.role, 0))
-            if member and grant.repository_id in target_ids
-            else 0
+        desired = desired_repository_access(
+            member if grant.repository_id in target_ids else None, grant.repository, grant
         )
         before = (grant.status, grant.applied_access, grant.effective_access)
         try:

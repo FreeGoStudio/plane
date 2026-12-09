@@ -120,6 +120,20 @@
       "new_authorization": "授权其他账号",
       "disabled": "仓库已停用",
       "auto_instance": "自动识别 GitLab 实例"
+    },
+    "business_roles": {
+      "title": "项目业务角色",
+      "product_manager": "产品经理",
+      "developer": "开发",
+      "tester": "测试",
+      "legacy": "沿用原权限",
+      "edit": "设置业务角色",
+      "hint": "按仓库用途映射 GitLab 默认权限；多角色取最高权限，单人单仓权限覆盖优先。",
+      "admin_hint": "项目管理员继续使用 Maintainer 权限，单人单仓权限覆盖优先。",
+      "guest_hint": "访客继续使用 Reporter 权限，业务角色不会授予写入权限；单人单仓权限覆盖优先。",
+      "clear_hint": "清空角色将恢复原权限映射。保存后，由仓库权限同步生效。",
+      "desired_access": "期望权限",
+      "override": "已应用仓库权限覆盖"
     }
   }
 }

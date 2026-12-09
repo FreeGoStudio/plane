@@ -120,6 +120,20 @@
       "new_authorization": "Authorize another account",
       "disabled": "Repository disabled",
       "auto_instance": "Detect GitLab instance automatically"
+    },
+    "business_roles": {
+      "title": "Project business roles",
+      "product_manager": "Product manager",
+      "developer": "Developer",
+      "tester": "Tester",
+      "legacy": "Use existing permissions",
+      "edit": "Edit business roles",
+      "hint": "Roles set default GitLab access by repository purpose. Multiple roles use the highest access; per-repository overrides take priority.",
+      "admin_hint": "Project administrators keep Maintainer access. Per-repository overrides take priority.",
+      "guest_hint": "Guests keep Reporter access. Business roles do not grant write access; per-repository overrides take priority.",
+      "clear_hint": "Clearing all roles restores the existing permission mapping. Changes take effect after repository synchronization.",
+      "desired_access": "Expected access",
+      "override": "Repository override applied"
     }
   }
 }

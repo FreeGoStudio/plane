@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from plane.db.models import ProjectRepository, RepositoryRegistration, RepositoryMemberGrant, ProjectMember
 from .repository_add import resolve_address
-from .repository_management import project_lock, active_members, sync_grant, ROLE_ACCESS, event
+from .repository_management import project_lock, active_members, sync_grant, desired_repository_access, event
 from .repository_provider import safe_path
 from .repository_transport import RepositoryError
 
@@ -115,15 +115,7 @@ def process_registration(pk, client):
                 ):
                     previous_grant = (grant.status, grant.applied_access, grant.effective_access)
                     member = members.get(grant.user_id)
-                    desired = (
-                        (
-                            grant.access_override
-                            if grant.access_override is not None
-                            else ROLE_ACCESS.get(member.role, 0)
-                        )
-                        if member
-                        else 0
-                    )
+                    desired = desired_repository_access(member, repository, grant)
                     try:
                         sync_grant(grant, client, desired)
                     except RepositoryError as error:

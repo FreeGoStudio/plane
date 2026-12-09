@@ -167,9 +167,19 @@ class ProjectDetailSerializer(BaseSerializer):
 
 
 class ProjectMemberSerializer(BaseSerializer):
+    business_roles = serializers.ListField(
+        child=serializers.ChoiceField(choices=["product_manager", "developer", "tester"]),
+        required=False,
+        max_length=3,
+    )
     workspace = WorkspaceLiteSerializer(read_only=True)
     project = ProjectLiteSerializer(read_only=True)
     member = UserLiteSerializer(read_only=True)
+
+    def validate_business_roles(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Business roles must be unique.")
+        return sorted(value)
 
     class Meta:
         model = ProjectMember
@@ -204,7 +214,7 @@ class ProjectMemberRoleSerializer(DynamicBaseSerializer):
 
     class Meta:
         model = ProjectMember
-        fields = ("id", "role", "member", "project", "original_role", "created_at")
+        fields = ("id", "role", "business_roles", "member", "project", "original_role", "created_at")
         read_only_fields = ["original_role", "created_at"]
 
 

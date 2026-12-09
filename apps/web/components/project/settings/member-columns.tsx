@@ -22,8 +22,9 @@ import { getFileURL } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
+import { BusinessRolesEditor } from "./business-roles";
 
-export interface RowData extends Pick<TProjectMembership, "original_role"> {
+export interface RowData extends Pick<TProjectMembership, "original_role" | "business_roles"> {
   member: IWorkspaceMember;
 }
 
@@ -46,6 +47,26 @@ type AccountTypeProps = {
   workspaceSlug: string;
   projectId: string;
 };
+
+export const BusinessRolesColumn = observer(function BusinessRolesColumn(props: AccountTypeProps) {
+  const { rowData, projectId, workspaceSlug, currentProjectRole } = props;
+  const {
+    project: { updateMemberBusinessRoles },
+    workspace: { getWorkspaceMemberDetails },
+  } = useMember();
+  const { data: currentUser } = useUser();
+  const isWorkspaceAdmin = !!currentUser && getWorkspaceMemberDetails(currentUser.id)?.role === EUserPermissions.ADMIN;
+  const canEdit =
+    isWorkspaceAdmin || (currentProjectRole === EUserPermissions.ADMIN && currentUser?.id !== rowData.member.id);
+  return (
+    <BusinessRolesEditor
+      value={rowData.business_roles ?? []}
+      permissionRole={rowData.original_role ?? EUserPermissions.GUEST}
+      canEdit={canEdit}
+      onSave={(roles) => updateMemberBusinessRoles(workspaceSlug, projectId, rowData.member.id, roles)}
+    />
+  );
+});
 
 export function NameColumn(props: NameProps) {
   const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal } = props;
