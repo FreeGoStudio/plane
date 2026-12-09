@@ -303,6 +303,29 @@ test("bound repository reads return a safe authorization link and retry after co
   assert.equal((await invoke(plane, "bearer", "read_bound_project_repository", args)).content, "README");
   f.vault.close();
 });
+test("repository address mismatch explains deployment configuration without leaking upstream details", async () => {
+  const f = fixture();
+  const send: Transport = async (url, method, headers, body) =>
+    /\/ai-(?:bound-)?repositories\//.test(url.pathname)
+      ? { status: 403, data: { error: "address_not_allowed", secret: "never return", address: "private address" } }
+      : f.plane.send(url, method, headers, body);
+  const plane = new Plane("https://plane.test", "test", f.vault, send);
+  for (const path of [
+    `projects/${id}/ai-repositories/${decision}/tree/`,
+    `projects/${id}/ai-bound-repositories/documentation/file/`,
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const result = await plane.request("bearer", "GET", path);
+    assert.equal(result.status, "read_failed");
+    assert.equal(result.error, "address_not_allowed");
+    assert.match(String(result.message), /deployment network configuration/);
+    assert.equal(result.authorization_url, undefined);
+    assert.equal(result.secret, undefined);
+    assert.equal(result.address, undefined);
+  }
+  f.vault.close();
+});
+
 test("bound repository permission and network failures do not trigger login", async () => {
   const f = fixture();
   for (const error of ["upstream_access_denied", "upstream_unavailable", "upstream_rate_limited"]) {

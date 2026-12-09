@@ -131,6 +131,18 @@ export class Plane {
     if (
       response.status === 403 &&
       /\/ai-(?:bound-)?repositories\//.test(path) &&
+      z.object({ error: z.literal("address_not_allowed") }).safeParse(response.data).success
+    ) {
+      return {
+        status: "read_failed",
+        error: "address_not_allowed",
+        message:
+          "The repository service address does not match its configured network allowlist. Ask the platform operator to verify the deployment network configuration; reconnecting your account will not resolve this error.",
+      };
+    }
+    if (
+      response.status === 403 &&
+      /\/ai-(?:bound-)?repositories\//.test(path) &&
       z.object({ error: z.literal("repository_scope_required") }).safeParse(response.data).success
     ) {
       return {
