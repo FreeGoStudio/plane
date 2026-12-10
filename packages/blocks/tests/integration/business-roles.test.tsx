@@ -51,7 +51,7 @@ describe("project business roles", () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<BusinessRolesEditor value={["tester"]} permissionRole={15} canEdit onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: key("edit") }));
-    expect(screen.getByText(key("clear_hint"))).toBeTruthy();
+    expect(screen.queryByText(key("clear_hint"))).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: key("tester") }));
     fireEvent.click(screen.getByRole("button", { name: "repository_ui.save" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith([]));
@@ -93,12 +93,13 @@ describe("project business roles", () => {
   });
 
   it.each([
-    [20, "admin_hint"],
+    [20, null],
     [5, "guest_hint"],
-  ] as const)("explains the unchanged mapping for role %s", (role, hint) => {
+  ] as const)("shows only the relevant hint for role %s", (role, hint) => {
     render(<BusinessRolesEditor value={["developer"]} permissionRole={role} canEdit onSave={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: key("edit") }));
-    expect(screen.getByText(key(hint))).toBeTruthy();
+    if (hint) expect(screen.getByText(key(hint))).toBeTruthy();
+    expect(screen.queryByText(key("admin_hint"))).toBeNull();
   });
 
   it("read-only members cannot open role editing", () => {

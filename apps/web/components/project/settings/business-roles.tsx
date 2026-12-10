@@ -29,7 +29,7 @@ export function BusinessRolesEditor({
   const label = value.length
     ? value.map((role) => t(`repository_ui.business_roles.${role}`)).join(" / ")
     : t("repository_ui.business_roles.legacy");
-  const hint = permissionRole === 20 ? "admin_hint" : permissionRole === 5 ? "guest_hint" : "hint";
+  const hint = permissionRole === 20 ? null : permissionRole === 5 ? "guest_hint" : "hint";
 
   async function save() {
     setSaving(true);
@@ -73,8 +73,7 @@ export function BusinessRolesEditor({
               {t(`repository_ui.business_roles.${role}`)}
             </label>
           ))}
-          <p className="text-secondary">{t(`repository_ui.business_roles.${hint}`)}</p>
-          <p className="text-secondary">{t("repository_ui.business_roles.clear_hint")}</p>
+          {hint && <p className="text-secondary">{t(`repository_ui.business_roles.${hint}`)}</p>}
           {failed && <p role="alert">{t("repository_ui.failed")}</p>}
           <div className="flex gap-2">
             <Button
