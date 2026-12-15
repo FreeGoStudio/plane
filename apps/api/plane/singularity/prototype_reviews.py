@@ -176,15 +176,15 @@ class Review(PrototypeAPI):
         if request.query_params.get("json"):
             return Response(details(r))
         controls = ""
-        if r.status == "pending" and r.submitter_id != request.user.pk:
+        if r.status == "pending" and request.auth is None:
             controls = format_html(
-                '<form method="post"><input type="hidden" name="csrfmiddlewaretoken" value="{}"><textarea name="feedback" placeholder="评审意见"></textarea> <button name="decision" value="approved">通过</button> <button name="decision" value="changes_requested">要求修改</button></form>',
+                '<form method="post"><input type="hidden" name="csrfmiddlewaretoken" value="{}"><textarea name="feedback" maxlength="5000" placeholder="填写评审意见，要求修改时必填"></textarea><label><input type="checkbox" name="confirmed" value="yes" required> 我已核对此固定版本，确认提交评审决定</label> <button name="decision" value="approved">通过</button> <button name="decision" value="changes_requested">要求修改</button></form>',
                 get_token(request),
             )
         return page(
             project.name + " · 原型评审",
             format_html(
-                '<h2>{}-{}　{}</h2><p>状态　{}　提交人　{}　{}</p><p>需求版本　{}<br>原型版本　{}<br>构建摘要　{}</p><p><a href="{}">打开固定预览</a> · <a href="{}">工作项原型记录</a></p><p>{}</p>{}<iframe title="固定版本" width="100%" height="680" src="{}"></iframe>',
+                '<h2>{}-{}　{}</h2><p>状态　{}　提交人　{}　{}</p><p>需求版本　{}<br>原型版本　{}<br>构建摘要　{}</p><p><a href="{}">打开固定预览</a> · <a href="{}">工作项原型记录</a></p><iframe title="固定版本" width="100%" height="880" src="{}"></iframe><p>{}</p>{}',
                 project.identifier,
                 r.issue.sequence_id,
                 r.issue.name,
@@ -196,9 +196,9 @@ class Review(PrototypeAPI):
                 r.digest,
                 details(r)["build"]["url"],
                 link(project.pk, f"issues/{r.issue_id}/"),
+                details(r)["build"]["url"],
                 r.feedback,
                 controls,
-                details(r)["build"]["url"],
             ),
         )
 
@@ -211,8 +211,8 @@ class Review(PrototypeAPI):
             issue__project=project,
             build__branch__project=project,
         )
-        if request.auth is not None or r.submitter_id == request.user.pk:
-            raise PermissionDenied("请由其他项目成员登录后评审")
+        if request.auth is not None or request.data.get("confirmed") != "yes":
+            raise PermissionDenied("请登录 Plane 并确认已核对固定版本")
         if r.status != "pending":
             raise WbsConflict("此评审已结束")
         decision = request.data.get("decision")

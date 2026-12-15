@@ -59,7 +59,16 @@ def page(title, body, status=200):
         format_html(
             '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width">'
-            "<title>{}</title><body><h1>{}</h1>{}</body></html>",
+            "<title>{}</title><style>"
+            "body{{font:15px/1.65 system-ui,sans-serif;color:#18253b;margin:0;padding:22px 3%;overflow-wrap:anywhere}}"
+            "h1{{font-size:22px;border-bottom:1px solid #dbe3ef;padding-bottom:12px;margin:0 0 16px}}"
+            "h2{{font-size:18px}}p{{color:#415371}}a{{color:#1656bf;text-underline-offset:4px}}"
+            "iframe{{display:block;border:1px solid #dbe3ef;border-radius:6px;box-sizing:border-box}}"
+            "input,textarea,button{{font:inherit;padding:6px 10px;border:1px solid #bcc9db;border-radius:5px;max-width:100%;box-sizing:border-box}}"
+            "textarea{{display:block;width:100%;min-height:86px;margin-bottom:12px}}"
+            "button{{background:#185ac1;color:white;border:0;cursor:pointer;margin:4px}}"
+            "button[value=changes_requested]{{background:#9c381e}}li{{padding:6px}}"
+            "</style><body><h1>{}</h1>{}</body></html>",
             title,
             title,
             body,

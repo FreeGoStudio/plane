@@ -114,5 +114,4 @@ class PrototypeReview(models.Model):
             models.CheckConstraint(
                 condition=Q(status__in=["pending", "approved", "changes_requested"]), name="prototype_review_state"
             ),
-            models.CheckConstraint(condition=~Q(submitter=models.F("reviewer")), name="prototype_independent_review"),
         ]

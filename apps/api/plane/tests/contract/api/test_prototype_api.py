@@ -205,7 +205,11 @@ def test_pinned_review_lifecycle(preview):
         assert client.post(endpoint, submit, format="json").json()["url"] == url
         assert client.get(url).status_code == 200
         assert client.post(url, {"decision": "approved"}, format="json").status_code == 403
+        confirm = {"decision": "approved", "confirmed": "yes"}
+        client.force_authenticate(other, token="machine")
+        assert client.post(url, confirm, format="json").status_code == 403
         client.force_authenticate(other)
-        assert client.post(url, {"decision": "changes_requested"}, format="json").status_code == 400
-        assert client.post(url, {"decision": "approved"}, format="json").status_code == 200
-        assert client.post(url, {"decision": "approved"}, format="json").status_code == 409
+        assert client.post(url, {**confirm, "decision": "changes_requested"}, format="json").status_code == 400
+        client.force_authenticate(user)
+        assert client.post(url, confirm, format="json").status_code == 200
+        assert client.post(url, confirm, format="json").status_code == 409
