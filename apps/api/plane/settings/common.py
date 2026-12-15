@@ -123,6 +123,9 @@ INSTALLED_APPS = [
 
 # Middlewares
 SINGULARITY_ENABLED = os.environ.get("SINGULARITY_ENABLED", "0") == "1"
+PROTOTYPE_ENABLED = os.environ.get("PROTOTYPE_ENABLED", "0") == "1"
+PROTOTYPE_ARTIFACT_ROOT = os.environ.get("PROTOTYPE_ARTIFACT_ROOT", "")
+PROTOTYPE_URL_PREFIX = os.environ.get("PROTOTYPE_URL_PREFIX", "/prototype")
 SINGULARITY_ISSUER = os.environ.get("SINGULARITY_ISSUER", "https://localhost:8444")
 SINGULARITY_RESOURCE = os.environ.get("SINGULARITY_RESOURCE", "https://localhost:8444/mcp")
 SINGULARITY_GATEWAY_SECRET = os.environ.get("SINGULARITY_GATEWAY_SECRET", "")

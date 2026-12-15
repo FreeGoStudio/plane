@@ -39,6 +39,48 @@ class RepositoryProvider:
         if instance.provider != "gitlab":
             raise RepositoryError("unsupported_provider")
 
+    @staticmethod
+    def branch_data(value):
+        from .prototype_branches import PREFIX, branch_key
+
+        if not isinstance(value, dict) or not isinstance(value.get("name"), str):
+            raise RepositoryError("invalid_upstream_response", 502)
+        commit = value.get("commit")
+        if not isinstance(commit, dict):
+            raise RepositoryError("invalid_upstream_response", 502)
+        ref = PREFIX + value["name"]
+        try:
+            key = branch_key(ref)
+        except RepositoryError:
+            raise RepositoryError("invalid_upstream_response", 502) from None
+        return {"name": value["name"], "ref": ref, "branch_key": key, "commit_sha": sha(commit.get("id"))}
+
+    def branch(self, repository, ref):
+        """Read an actual branch, never resolve a same-named tag or arbitrary SHA."""
+        from .prototype_branches import branch_name
+
+        name = branch_name(ref)
+        result = self.branch_data(
+            self.http.get("/projects/" + component(repository.external_id) + "/repository/branches/" + component(name))
+        )
+        if result["ref"] != ref:
+            raise RepositoryError("invalid_upstream_response", 502)
+        return result
+
+    def branches(self, repository, page=1):
+        if type(page) is not int or not 1 <= page <= 10000:
+            raise RepositoryError("invalid_page")
+        values = self.http.get(
+            "/projects/" + component(repository.external_id) + "/repository/branches",
+            {"page": page, "per_page": 100},
+        )
+        if not isinstance(values, list) or len(values) > 100:
+            raise RepositoryError("invalid_upstream_response", 502)
+        entries = [self.branch_data(value) for value in values]
+        if len({entry["ref"] for entry in entries}) != len(entries):
+            raise RepositoryError("invalid_upstream_response", 502)
+        return {"entries": entries, "next_page": page + 1 if len(entries) == 100 else None}
+
     def actor(self):
         value = self.http.get("/user")
         if not isinstance(value, dict) or not isinstance(value.get("id"), int):
