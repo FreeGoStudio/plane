@@ -55,6 +55,47 @@ def move_branch(row):
     return merged
 
 
+def auto_adopt():
+    """Use the existing grant path for current, successful requirement MRs only."""
+    import logging
+    from django.db.models import F
+    from plane.db.models import RequirementReviewRun
+    from .requirement_review import adopt, gate_verified
+
+    candidates = (
+        RequirementReviewRun.objects.filter(
+            status="completed",
+            result__verdict="passed",
+            merge_request__reported="success",
+            config__enabled=True,
+            source_sha=F("config__latest_sha"),
+            requirementadoption__isnull=True,
+        )
+        .exclude(source_sha=F("config__adopted_sha"))
+        .select_related("config__repository", "config__owner")
+    )
+    for run in candidates:
+        config = run.config
+        try:
+            if not gate_verified(config.repository):
+                continue
+            if config.draft_branch != "draft/" + config.adopted_branch or config.adopted_branch in (
+                "main",
+                "master",
+                config.repository.default_branch,
+            ):
+                continue
+            target = run.snapshot["baseline_sha"]
+            provider = provider_for(config)
+            if target_head(config, provider) != target:
+                continue
+            if provider.resolve(config.repository, config.draft_branch)[2] != run.source_sha:
+                continue
+            adopt(config.owner, run, {"target_sha": target, "idempotency_key": "auto-" + str(run.pk)})
+        except Exception as error:
+            logging.getLogger(__name__).warning("Automatic document adoption %s: %s", run.pk, type(error).__name__)
+
+
 def process_one():
     """Hold a DB advisory lock per operation; recover running writes after process death."""
     from django.db import connection
@@ -65,6 +106,7 @@ def process_one():
         report_one()
     except Exception:
         pass  # Reconcile on the next loop; the exact grant remains the merge gate.
+    auto_adopt()
     row = RequirementAdoption.objects.filter(status__in=["pending", "running"]).order_by("created_at").first()
     if not row:
         return

@@ -390,13 +390,27 @@ def version_adoption(row):
     )
 
 
+def gate_verified(repository):
+    """A deployed registry replaces the static list; never fall back on stale evidence."""
+    path = os.environ.get("DOCUMENT_REVIEW_GATE_REGISTRY")
+    if not path:
+        return str(repository.pk) in os.environ.get("DOCUMENT_REVIEW_GATED_REPOSITORIES", "").split(",")
+    try:
+        with open(path, encoding="utf-8") as stream:
+            state = json.load(stream)
+        age = timezone.now().timestamp() - float(state["verified_at"])
+        return 0 <= age <= 300 and state["repositories"][str(repository.pk)] == repository.external_id
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 @transaction.atomic
 def adopt(user, row, data, human_session=False):
     """Persist explicit immutable authorization; only the executor updates Git."""
     config = RequirementReviewConfig.objects.select_for_update().get(pk=row.config_id)
     require_member(user, config.issue.project, True)
     current_input(row)
-    if str(config.repository_id) not in os.environ.get("DOCUMENT_REVIEW_GATED_REPOSITORIES", "").split(","):
+    if not gate_verified(config.repository):
         raise WbsConflict("Repository adoption gate has not been installed and verified")
     if set(data) - {"idempotency_key", "target_sha", "override", "reason", "confirmed"}:
         raise ValidationError("Unknown adoption fields")

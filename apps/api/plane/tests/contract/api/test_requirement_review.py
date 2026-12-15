@@ -789,3 +789,43 @@ def test_new_review_publishes_own_status_without_inheriting_parent_marker(review
     parent.refresh_from_db()
     assert row.merge_request["reported"] == expected
     assert parent.merge_request["reported"] == "failed"
+
+
+@pytest.mark.parametrize("condition", ["passed", "failed", "stale", "changed", "unverified", "revoked", "target"])
+def test_default_adoption_requires_current_pass_and_verified_gate(review, world, monkeypatch, tmp_path, condition):
+    import json
+    import time
+    from plane.singularity.requirement_adoption import auto_adopt
+
+    config, provider = review
+    run = capture(config)
+    run.status = "completed"
+    run.result = result("changes_requested" if condition == "failed" else "passed")
+    run.merge_request["reported"] = "success"
+    run.save()
+    registry = tmp_path / "verified.json"
+    monkeypatch.setenv("DOCUMENT_REVIEW_GATE_REGISTRY", str(registry))
+    registry.write_text(
+        json.dumps(
+            {
+                "verified_at": time.time() - (900 if condition == "unverified" else 0),
+                "repositories": {str(config.repository_id): "22"},
+            }
+        )
+    )
+    if condition == "stale":
+        type(config).objects.filter(pk=config.pk).update(latest_sha="b" * 40)
+    if condition == "changed":
+        Issue.objects.filter(pk=config.issue_id).update(name="Changed")
+    if condition == "revoked":
+        ProjectMember.objects.filter(project=config.issue.project, member=world[0]).delete()
+    if condition == "target":
+        provider.resolve.return_value = ({}, "", "b" * 40)
+    with patch("plane.singularity.requirement_adoption.provider_for", return_value=provider):
+        for _ in range(2):
+            auto_adopt()
+    grants = RequirementAdoption.objects.filter(run=run)
+    assert grants.count() == int(condition == "passed")
+    if condition == "passed":
+        assert grants.get().kind == "ai_passed"
+        assert grants.get().target_sha == run.snapshot["baseline_sha"]
