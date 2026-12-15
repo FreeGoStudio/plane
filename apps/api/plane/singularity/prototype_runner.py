@@ -120,6 +120,14 @@ def git_checkout(repository, provider, run, directory, deadline):
         raise RepositoryError("prototype_checkout_mismatch", 409)
 
 
+def mount(source, target):
+    if source.startswith("volume:"):
+        name, _, sub = source[7:].partition("/")
+        part = ",volume-subpath=" + sub if sub else ""
+        return f"type=volume,source={name}{part},target={target}"
+    return f"type=bind,source={source},target={target}"
+
+
 def docker_arguments(run, host_directory, cache, image):
     return [
         "docker",
@@ -140,9 +148,9 @@ def docker_arguments(run, host_directory, cache, image):
         "--security-opt",
         "no-new-privileges",
         "--mount",
-        f"type=bind,source={host_directory},target=/workspace",
+        mount(host_directory, "/workspace"),
         "--mount",
-        f"type=bind,source={cache},target=/root/.npm",
+        mount(cache, "/root/.npm"),
         "--workdir",
         "/workspace",
         "--env",
@@ -190,7 +198,7 @@ def verify_browser(run, host_source, log_path, deadline):
         "--workdir",
         "/tmp",
         "--mount",
-        f"type=bind,source={host_source},target=/workspace,readonly",
+        mount(host_source, "/workspace") + ",readonly",
         os.environ["PROTOTYPE_VALIDATOR_IMAGE"],
         "/workspace",
     ]

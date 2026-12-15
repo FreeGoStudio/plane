@@ -142,3 +142,10 @@ def test_browser_verification_failure_prevents_archive(setup, worker_environment
     assert result["status"] == "failed" and result["reason"] == "prototype_browser_failed"
     verify.assert_called_once()
     archive.assert_not_called()
+
+def test_worker_volume_is_scoped_to_claim():
+    assert runner.mount("volume:work/abc/repository", "/workspace") == (
+        "type=volume,source=work,volume-subpath=abc/repository,target=/workspace"
+    )
+    assert runner.mount("volume:cache", "/root/.npm") == "type=volume,source=cache,target=/root/.npm"
+
