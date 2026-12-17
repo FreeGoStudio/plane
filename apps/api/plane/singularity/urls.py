@@ -5,6 +5,7 @@
 from django.urls import path
 from . import api, auth_views
 from .wbs import WbsAPI
+from .requirement_assets import RequirementAssets
 from .requirement_review_api import RequirementReviewAPI, RequirementPushWebhook, RequirementAdoptionGate
 from .company_views import company_account
 from .repository_git import BoundGitRead
@@ -33,6 +34,8 @@ base = "workspaces/<slug:slug>/projects/<uuid:project_id>/"
 from .code_review_api import CodeReviewAPI
 from .code_review_webhook import CodeReviewWebhook
 urlpatterns = [
+    path(base + "requirements/", RequirementAssets.as_view()),
+    path(base + "requirements/<uuid:issue_id>/", RequirementAssets.as_view()),
     path(base + "work-items/<uuid:pk>/code-review/runs/<uuid:run_id>/decisions/", CodeReviewAPI.as_view(), {"action": "decisions"}),
     path("code-review/events/<uuid:repository_id>/", CodeReviewWebhook.as_view()),
     path(base + "work-items/<uuid:pk>/code-review/links/<uuid:link_id>/rerun/", CodeReviewAPI.as_view(), {"action": "rerun"}),
