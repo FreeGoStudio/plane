@@ -152,7 +152,8 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
     if (additionalNavigationItems) {
       navItems.push(...additionalNavigationItems(workspaceSlug, projectId));
     }
-    return navItems.toSorted((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    navItems.sort((a, b) => a.sortOrder - b.sortOrder);
+    return navItems;
   }, [workspaceSlug, projectId, project, additionalNavigationItems]);
 
   const isActive = useCallback(
