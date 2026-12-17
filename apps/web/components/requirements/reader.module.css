@@ -1,0 +1,58 @@
+.requirement-document {
+  font-size: 15px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.requirement-document :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  margin: 1.5em 0 0.6em;
+  line-height: 1.45;
+  scroll-margin-top: 24px;
+}
+.requirement-document > :first-child {
+  margin-top: 0;
+}
+.requirement-document h1 {
+  font-size: 1.65em;
+}
+.requirement-document h2 {
+  font-size: 1.35em;
+}
+.requirement-document h3 {
+  font-size: 1.15em;
+}
+.requirement-document :is(p, pre, ul, ol, blockquote, hr, table) {
+  margin: 0.8em 0;
+}
+.requirement-document :is(ul, ol) {
+  list-style: revert;
+  padding-inline-start: 1.6em;
+}
+.requirement-document a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.requirement-document table {
+  width: 100%;
+  font-size: 0.94em;
+}
+.requirement-document :is(th, td) {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  padding: 0.5rem 0.75rem;
+  min-width: 7rem;
+  vertical-align: top;
+}
+.requirement-document :is(th, pre, code, blockquote) {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.requirement-document :is(pre, blockquote) {
+  overflow-x: auto;
+  padding: 1rem;
+  border-radius: 6px;
+}
+.requirement-document pre code {
+  background: none;
+}
+.requirement-document img {
+  max-width: 100%;
+}

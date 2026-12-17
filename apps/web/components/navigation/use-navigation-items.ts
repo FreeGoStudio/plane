@@ -51,6 +51,16 @@ export const useNavigationItems = ({
         sortOrder: 1,
       },
       {
+        i18n_key: "requirements.title",
+        key: "requirements",
+        name: "Requirements & prototypes",
+        href: `/${workspaceSlug}/projects/${projectId}/requirements`,
+        icon: PagesOutline,
+        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
+        shouldRender: true,
+        sortOrder: 1.5,
+      },
+      {
         i18n_key: "sidebar.cycles",
         key: "cycles",
         name: "Cycles",
