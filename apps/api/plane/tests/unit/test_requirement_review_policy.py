@@ -141,6 +141,26 @@ def test_empty_review_can_pass(snapshot):
     assert validate_result(value, snapshot) == value
 
 
+def test_review_instructions_distinguish_prototype_delivery_from_document_gaps(tmp_path, monkeypatch):
+    """Check the stage boundary in the instructions actually sent to the reviewer."""
+    key = tmp_path / "model.key"
+    key.write_text("test-key")
+    monkeypatch.setenv("DOCUMENT_REVIEW_MODEL_KEY_FILE", str(key))
+    snapshot = {
+        "basis": {"title": "撤销申请", "description_html": "取消时保持待审批，最终交付可操作原型。"},
+        "documents": {"prd.md": "点击撤销后弹出确认框，取消后保持待审批。正式原型待文档采用后制作。"},
+    }
+    with patch("plane.singularity.requirement_review_generation.requests.post") as post:
+        post.return_value.json.return_value = {"status": "incomplete"}
+        with pytest.raises(ValueError, match="model_incomplete"):
+            generate(snapshot)
+    instructions = post.call_args.kwargs["json"]["instructions"]
+    assert "正式原型" in instructions and "文档审查的前置条件" in instructions
+    assert "仅缺少原型产物时" in instructions and "不得标为blocking或missing_information" in instructions
+    assert "Storybook" in instructions and "交互演示" in instructions
+    assert "关键交互或验收条件缺失、冲突" in instructions
+
+
 def test_verdict_and_source_checks_remain_enforced(policy, snapshot):
     with pytest.raises(ValueError, match="inconsistent_verdict"):
         validate_result(report(policy, verdict="passed"), snapshot)
