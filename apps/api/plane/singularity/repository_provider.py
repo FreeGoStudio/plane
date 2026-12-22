@@ -67,6 +67,11 @@ class RepositoryProvider:
             raise RepositoryError("invalid_upstream_response", 502)
         return result
 
+    def prototype_branch_state(self, repository, ref):
+        from .prototype_push import observed_state
+
+        return observed_state(self, repository, ref)
+
     def branches(self, repository, page=1):
         if type(page) is not int or not 1 <= page <= 10000:
             raise RepositoryError("invalid_page")

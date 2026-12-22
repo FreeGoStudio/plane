@@ -7,6 +7,7 @@
 import uuid
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 
 class PrototypeQueueLock(models.Model):
@@ -26,6 +27,7 @@ class PrototypeBranch(models.Model):
     ref = models.CharField(max_length=1024)
     branch_key = models.TextField()
     lifecycle = models.UUIDField(default=uuid.uuid4, editable=False)
+    source_event = models.PositiveBigIntegerField(default=0)
     source_generation = models.PositiveBigIntegerField(default=0)
     version = models.PositiveBigIntegerField(default=0)
     source_sha = models.CharField(max_length=64, blank=True)
@@ -115,3 +117,44 @@ class PrototypeReview(models.Model):
                 condition=Q(status__in=["pending", "approved", "changes_requested"]), name="prototype_review_state"
             ),
         ]
+
+
+class PrototypeExecutor(models.Model):
+    """One encrypted read-only project identity and inbound hook per repository."""
+
+    repository = models.OneToOneField("db.ProjectRepository", primary_key=True, on_delete=models.CASCADE)
+    status = models.CharField(max_length=24, default="pending")
+    error_code = models.CharField(max_length=100, blank=True)
+    token_id = models.PositiveBigIntegerField(null=True)
+    actor_id = models.CharField(max_length=64, blank=True)
+    expires_at = models.DateField(null=True)
+    key_version = models.CharField(max_length=32, blank=True)
+    encrypted_material = models.TextField(blank=True)
+    issuance_name = models.CharField(max_length=100, blank=True)
+    retired_tokens = models.JSONField(default=list)
+    next_check_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    credential_namespace = "prototype-reader-v1"
+    hook_id = models.PositiveBigIntegerField(null=True)
+    hook_digest = models.CharField(max_length=64, blank=True)
+
+
+class PrototypePush(models.Model):
+    """Minimal durable delivery receipt. No source, actor, or token payloads."""
+
+    repository = models.ForeignKey("db.ProjectRepository", on_delete=models.CASCADE)
+    event_key = models.CharField(max_length=128)
+    ref = models.CharField(max_length=1024)
+    before = models.CharField(max_length=64)
+    after = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, default="pending")
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    error_code = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repository", "event_key"], name="prototype_push_once"),
+        ]
+        indexes = [models.Index(fields=["status", "next_attempt_at"], name="prototype_push_due")]

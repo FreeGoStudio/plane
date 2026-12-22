@@ -37,7 +37,8 @@ def eligible(repository):
 
 def associated_data(row):
     repo = row.repository
-    return f"document-executor-v1:{repo.pk}:{repo.instance_id}:{repo.external_id}".encode()
+    namespace = getattr(row, "credential_namespace", "document-executor-v1")
+    return f"{namespace}:{repo.pk}:{repo.instance_id}:{repo.external_id}".encode()
 
 
 def seal(row, token):

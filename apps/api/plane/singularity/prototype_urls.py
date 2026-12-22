@@ -12,8 +12,10 @@ from .prototype_api import (
 )
 
 from .prototype_reviews import Candidates, Review
+from .prototype_push import Push
 
 urlpatterns = [
+    path("push/<uuid:repository_id>/", Push.as_view()),
     path("projects/<uuid:project_id>/issues/<uuid:issue_id>/", Candidates.as_view()),
     path("projects/<uuid:project_id>/reviews/<uuid:review_id>/", Review.as_view()),
     path("", PrototypePortal.as_view()),

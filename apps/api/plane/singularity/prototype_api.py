@@ -64,7 +64,8 @@ def page(title, body, status=200):
             "h1{{font-size:22px;border-bottom:1px solid #dbe3ef;padding-bottom:12px;margin:0 0 16px}}"
             "h2{{font-size:18px}}p{{color:#415371}}a{{color:#1656bf;text-underline-offset:4px}}"
             "iframe{{display:block;border:1px solid #dbe3ef;border-radius:6px;box-sizing:border-box}}"
-            "input,textarea,button{{font:inherit;padding:6px 10px;border:1px solid #bcc9db;border-radius:5px;max-width:100%;box-sizing:border-box}}"
+            "input,textarea,button{{font:inherit;padding:6px 10px;border:1px solid #bcc9db;"
+            "border-radius:5px;max-width:100%;box-sizing:border-box}}"
             "textarea{{display:block;width:100%;min-height:86px;margin-bottom:12px}}"
             "button{{background:#185ac1;color:white;border:0;cursor:pointer;margin:4px}}"
             "button[value=changes_requested]{{background:#9c381e}}li{{padding:6px}}"
@@ -143,6 +144,11 @@ class PrototypeProject(PrototypeAPI):
         if request.path.startswith("/api/prototype/"):
             from plane.db.models import RequirementReviewConfig
 
+            branches = (
+                PrototypeBranch.objects.filter(project=project, repository=repository, deleted=False)
+                .select_related("latest_build", "published_build")
+                .order_by("ref", "target")
+            )
             items = (
                 RequirementReviewConfig.objects.filter(
                     issue__project=project, enabled=True, issue__deleted_at__isnull=True
@@ -154,9 +160,24 @@ class PrototypeProject(PrototypeAPI):
             return page(
                 project.name + " · 原型",
                 format_html(
-                    '<p><a href="{}">默认分支</a> · <a href="{}">构建记录</a></p><h2>已采用需求</h2><ul>{}</ul>',
+                    '<p><a href="{}">默认分支</a> · <a href="{}">构建记录</a></p>'
+                    "<h2>分支预览</h2><ul>{}</ul><h2>已采用需求</h2><ul>{}</ul>",
                     link(project.pk, f"branches/{key}/"),
                     link(project.pk, "status/"),
+                    format_html_join(
+                        "",
+                        '<li><a href="{}">{} · {}</a>　{}　当前发布 {}</li>',
+                        (
+                            (
+                                link(project.pk, f"branches/{b.branch_key}/?target={quote(b.target, safe='')}"),
+                                b.ref.removeprefix("refs/heads/"),
+                                b.target,
+                                b.latest_build.status if b.latest_build else "等待构建",
+                                b.published_build.source_sha[:12] if b.published_build else "暂无",
+                            )
+                            for b in branches
+                        ),
+                    ),
                     format_html_join(
                         "",
                         '<li><a href="{}">{}　{}</a></li>',

@@ -53,6 +53,9 @@ class Command(BaseCommand):
                     from plane.singularity.document_executor import maintain_executors
 
                     maintain_executors(client)
+                    from plane.singularity.prototype_executor import maintain_prototype_executors
+
+                    maintain_prototype_executors(client)
             except (CompanyError, VaultError, OSError, ValueError, KeyError, TypeError):
                 # Never emit upstream response bodies, state or credential values.
                 self.stderr.write("Company administrator credential maintenance failed; retrying")

@@ -53,6 +53,21 @@ class Command(BaseCommand):
                 finally:
                     close_old_connections()
 
+        def receive():
+            from plane.singularity.prototype_push import process_next
+
+            while not stop.is_set():
+                close_old_connections()
+                try:
+                    if not process_next():
+                        stop.wait(2)
+                except Exception as exc:
+                    logger.warning("Prototype push deferred (%s)", type(exc).__name__)
+                    stop.wait(5)
+                finally:
+                    close_old_connections()
+
+        threading.Thread(target=receive, daemon=True).start()
         threading.Thread(target=dispatch, daemon=True).start()
         try:
             hatchet.worker("plane-prototype-worker", slots=1, workflows=[build]).start()

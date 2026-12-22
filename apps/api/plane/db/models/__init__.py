@@ -91,7 +91,14 @@ from .sticky import Sticky
 
 from .description import Description, DescriptionVersion
 from .wbs import WbsRun
-from .prototype import PrototypeQueueLock, PrototypeBranch, PrototypeBuild, PrototypeBranchEvent
+from .prototype import (
+    PrototypeExecutor,
+    PrototypePush,
+    PrototypeQueueLock,
+    PrototypeBranch,
+    PrototypeBuild,
+    PrototypeBranchEvent,
+)
 from .code_review import CodeReviewLink, CodeReviewRun, CodeReviewEvent, CodeReviewDecision
 from .requirement_review import (
     RequirementReviewConfig,

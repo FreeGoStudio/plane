@@ -15,8 +15,8 @@ remote branch incarnation, not a commit timestamp, webhook arrival counter or SH
 It must detect deletion/recreation even when the SHA is unchanged. Both enqueue
 and completion require a current, consistent observation. The plain GitLab
 branches API alone cannot satisfy this contract. An adapter without this evidence
-is rejected, rather than assigning a fabricated generation. Real event ingestion
-and the authoritative generation adapter are a separate integration deliverable.
+is rejected, rather than assigning a fabricated generation. GitLab activity and live branch reads
+are reconciled by the push adapter.
 """
 
 import re
@@ -83,7 +83,10 @@ def _tip(provider, repository, ref):
     generation = result.get("generation")
     if type(generation) is not int or not 1 <= generation <= 9223372036854775807:
         raise RepositoryError("prototype_lifecycle_evidence_required", 409)
-    return sha(result.get("commit_sha")).lower(), generation
+    event = result.get("event", 0)
+    if type(event) is not int or not 0 <= event <= 9223372036854775807:
+        raise RepositoryError("invalid_upstream_response", 502)
+    return sha(result.get("commit_sha")).lower(), generation, event
 
 
 def _observe(branch, tip):
@@ -96,11 +99,11 @@ def _observe(branch, tip):
             status="cancelled", reason="branch_deleted", finished_at=timezone.now()
         )
         return
-    source_sha, generation = tip
-    if generation < branch.source_generation:
+    source_sha, generation, event = tip
+    if generation < branch.source_generation or event < branch.source_event:
         raise RepositoryError("stale_prototype_observation", 409)
     recreated = generation > branch.source_generation
-    if branch.deleted or recreated or branch.source_sha != source_sha:
+    if branch.deleted or recreated or branch.source_sha != source_sha or event != branch.source_event:
         if branch.deleted or recreated:
             branch.lifecycle = uuid.uuid4()
             branch.version = 0
@@ -108,6 +111,7 @@ def _observe(branch, tip):
             branch.published_build = None
         branch.deleted = False
         branch.source_generation = generation
+        branch.source_event = event
         branch.source_sha = source_sha
         branch.version += 1
         branch.save()
@@ -134,6 +138,7 @@ def _create(branch, repository, revision, source_sha, mode, trigger, retry_of=No
             "external_id": repository.external_id,
             "binding_revision": revision,
             "source_generation": branch.source_generation,
+            "source_event": branch.source_event,
             "target": branch.target,
             "ref": branch.ref,
             "branch_key": branch.branch_key,
@@ -143,7 +148,19 @@ def _create(branch, repository, revision, source_sha, mode, trigger, retry_of=No
 
 
 @transaction.atomic
-def enqueue_current(project, target, ref, provider, *, trigger="manual", retry_of=None, event_key=None, deletion=False):
+def enqueue_current(
+    project,
+    target,
+    ref,
+    provider,
+    *,
+    trigger="manual",
+    retry_of=None,
+    event_key=None,
+    deletion=False,
+    expected_repository=None,
+    expected_event=None,
+):
     """Persist latest remote branch intent, or a tombstone; return Build or None.
 
     Automatic event keys are durable dedup keys, scoped to the task group. Deletion
@@ -161,6 +178,8 @@ def enqueue_current(project, target, ref, provider, *, trigger="manual", retry_o
         raise RepositoryError("invalid_prototype_event")
     _lock()
     repository, revision, _ = _binding(project)
+    if expected_repository and expected_repository != repository.pk:
+        raise RepositoryError("binding_changed", 409)
     branch = _group(project, repository, target, ref)
     if event_key:
         event = PrototypeBranchEvent.objects.filter(branch=branch, event_key=event_key).first()
@@ -174,6 +193,8 @@ def enqueue_current(project, target, ref, provider, *, trigger="manual", retry_o
         if trigger != "retry" or previous is None:
             raise RepositoryError("invalid_prototype_retry")
     tip = _tip(provider, repository, ref)
+    if expected_event is not None and (not tip or tip[2] != expected_event):
+        raise RepositoryError("prototype_observation_changed", 409)
     run = None
     _observe(branch, tip)
     if not deletion and tip is not None:
