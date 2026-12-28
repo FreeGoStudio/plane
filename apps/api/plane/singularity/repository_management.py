@@ -123,7 +123,7 @@ class GitLabRepositoryManager:
             raise
 
     def group(self):
-        group = self.call("GET", f"/groups/{quote(self.group_id, safe='')}")
+        group = self.call("GET", f"/groups/{quote(self.group_id, safe='')}", params={"with_projects": "false"})
         if str(group.get("id")) != self.group_id or not group.get("full_path"):
             raise RepositoryError("repository_management_group_invalid", 409)
         # Project membership does not grant group membership. Check each execution
@@ -353,29 +353,35 @@ def sync_grant(grant, client, desired):
     elif grant.managed and direct and int(direct["access_level"]) != grant.applied_access:
         grant.status, grant.error_code = "conflict", "external_permission_change_preserved"
     elif desired == 0:
-        if grant.managed and direct:
+        removed_direct = grant.managed and bool(direct)
+        if removed_direct:
             client.call("DELETE", root + "/" + suffix)
         grant.managed, grant.create_requested, grant.applied_access = False, False, None
         grant.direct_access = None
-        effective = client.optional(root + "/all/" + suffix)
-        grant.effective_access = int((effective or {}).get("access_level", 0))
+        if removed_direct:
+            effective = client.optional(root + "/all/" + suffix)
+            grant.effective_access = int((effective or {}).get("access_level", 0))
         grant.status, grant.error_code = ("inherited", "inherited_access_remains") if effective else ("removed", "")
     elif not direct and grant.effective_access >= desired:
         grant.status, grant.error_code = "inherited", "external_inherited_grant_preserved"
     else:
-        if not direct:
-            grant.create_requested = True
-            grant.save()
-            client.call("POST", root, {"user_id": grant.external_user_id, "access_level": desired})
-        elif grant.applied_access != desired:
-            client.call("PUT", root + "/" + suffix, {"access_level": desired})
-        verified = client.optional(root + "/" + suffix)
-        if not verified or int(verified["access_level"]) != desired:
-            raise RepositoryError("repository_permission_not_confirmed", 409)
+        # The live reads above describe this grant only until we change it.
+        changed = not direct or grant.applied_access != desired
+        if changed:
+            if not direct:
+                grant.create_requested = True
+                grant.save()
+                client.call("POST", root, {"user_id": grant.external_user_id, "access_level": desired})
+            else:
+                client.call("PUT", root + "/" + suffix, {"access_level": desired})
+            verified = client.optional(root + "/" + suffix)
+            if not verified or int(verified["access_level"]) != desired:
+                raise RepositoryError("repository_permission_not_confirmed", 409)
         grant.managed, grant.applied_access = True, desired
         grant.direct_access = desired
-        effective = client.optional(root + "/all/" + suffix)
-        grant.effective_access = int((effective or {}).get("access_level", 0))
+        if changed:
+            effective = client.optional(root + "/all/" + suffix)
+            grant.effective_access = int((effective or {}).get("access_level", 0))
         grant.status, grant.error_code = "synced", ""
     grant.save()
 

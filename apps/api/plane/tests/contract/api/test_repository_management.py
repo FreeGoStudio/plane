@@ -235,6 +235,84 @@ def test_existing_manual_binding_is_never_replaced_and_unsafe_group_blocks_creat
     )
 
 
+def test_group_policy_read_does_not_expand_project_lists(managed):
+    *_, client = managed
+    with patch.object(client, "call", wraps=client.call) as call:
+        client.group()
+        call.assert_called_once_with("GET", "/groups/7", params={"with_projects": "false"})
+    assert client.creation_threshold == 40
+
+
+def test_stable_grant_reads_both_levels_once_and_detects_external_changes_next_cycle(managed):
+    _, bob, repo, client = managed
+    link(bob, repo, 12)
+    initialize(managed)
+    client.calls.clear()
+    process_project(repo.project_id, client)
+    root = "/projects/1/members"
+    assert [c for c in client.calls if c[1].startswith(root)] == [
+        ("GET", root + "/12", None),
+        ("GET", root + "/all/12", None),
+    ]
+    client.direct[("1", "12")] = 20
+    client.inherited[("1", "12")] = 30
+    process_project(repo.project_id, client)
+    grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
+    assert (grant.status, grant.direct_access, grant.effective_access) == ("conflict", 20, 30)
+    assert not any(method != "GET" for method, *_ in client.calls)
+
+
+def test_permission_write_requires_fresh_confirmation_and_retries_ignored_update(managed):
+    _, bob, repo, client = managed
+    link(bob, repo, 12)
+    initialize(managed)
+    ProjectMember.objects.filter(project=repo.project, member=bob).update(role=15)
+    original = client.call
+
+    def ignore_update(method, path, *args, **kwargs):
+        if method == "PUT" and path == "/projects/1/members/12":
+            return {"access_level": 30}
+        return original(method, path, *args, **kwargs)
+
+    with patch.object(client, "call", side_effect=ignore_update):
+        process_project(repo.project_id, client)
+    grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
+    assert (grant.status, grant.error_code) == ("error", "repository_permission_not_confirmed")
+    assert grant.applied_access == 40
+    process_project(repo.project_id, client)
+    grant.refresh_from_db()
+    assert (grant.status, grant.applied_access, grant.effective_access) == ("synced", 30, 30)
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_effective_access_read_failure_after_write_does_not_turn_retry_into_conflict(managed, remove):
+    _, bob, repo, client = managed
+    link(bob, repo, 12)
+    initialize(managed)
+    ProjectMember.objects.filter(project=repo.project, member=bob).update(role=15, is_active=not remove)
+    original = client.call
+    reads = 0
+
+    def fail_readback(method, path, *args, **kwargs):
+        nonlocal reads
+        if path == "/projects/1/members/all/12":
+            reads += 1
+            if reads == 2:
+                raise RepositoryError("upstream_unavailable", 503)
+        return original(method, path, *args, **kwargs)
+
+    with patch.object(client, "call", side_effect=fail_readback):
+        process_project(repo.project_id, client)
+    grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
+    assert grant.status == "error" and grant.error_code == "upstream_unavailable"
+    assert grant.applied_access == (None if remove else 30)
+    client.calls.clear()
+    process_project(repo.project_id, client)
+    grant.refresh_from_db()
+    assert (grant.status, grant.effective_access) == (("removed", 0) if remove else ("synced", 30))
+    assert not any(method != "GET" for method, *_ in client.calls)
+
+
 def test_managed_members_follow_plane_roles_and_removal_preserves_inherited_access(managed):
     alice, bob, repo, client = managed
     link(alice, repo, 11)
@@ -251,6 +329,10 @@ def test_managed_members_follow_plane_roles_and_removal_preserves_inherited_acce
     assert (external, "12") not in client.direct
     grant = RepositoryMemberGrant.objects.get(repository=binding.documentation_repository, user=bob)
     assert grant.status == "inherited" and grant.effective_access == 20
+    client.calls.clear()
+    process_project(repo.project_id, client)
+    assert client.calls.count(("GET", f"/projects/{external}/members/all/12", None)) == 1
+    assert not any(method != "GET" for method, *_ in client.calls)
 
 
 def test_unverified_identity_never_grants_and_external_direct_permissions_require_adoption(managed):
