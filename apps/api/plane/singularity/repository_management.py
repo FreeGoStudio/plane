@@ -8,6 +8,7 @@ import hashlib
 from functools import wraps
 from contextlib import contextmanager
 from datetime import timedelta
+from time import monotonic
 from urllib.parse import quote
 
 from django.conf import settings
@@ -305,7 +306,16 @@ def active_members(project):
     ).select_related("member")
 
 
-def sync_grant(grant, client, desired):
+def _read_member_access(client, root, suffix, check_group):
+    """Read live permissions for one identity, never from the repository scope cache."""
+    if check_group:
+        group_member = client.optional(f"/groups/{client.group_id}/members/all/{suffix}")
+        if group_member and int(group_member.get("access_level", 0)) >= client.creation_threshold:
+            raise RepositoryError("execution_identity_has_group_creation_rights", 409)
+    return client.optional(root + "/" + suffix), client.optional(root + "/all/" + suffix)
+
+
+def sync_grant(grant, client, desired, *, verified_until=None):
     repository = grant.repository
     manual = RepositoryRegistration.objects.filter(repository=repository, instance=client.instance).exists()
     if manual:
@@ -321,7 +331,13 @@ def sync_grant(grant, client, desired):
         if str(remote.get("id")) != repository.external_id:
             raise RepositoryError("repository_identity_changed", 409)
     else:
-        client.repository(repository.external_id)  # Fixed group boundary for built-in repositories.
+        # Only a successful group boundary check can be reused, for at most one second
+        # from the start of the request. Manual registration has no shared cache.
+        now = monotonic()
+        if verified_until is None or now >= verified_until.get(repository.pk, 0):
+            client.repository(repository.external_id)
+            if verified_until is not None:
+                verified_until[repository.pk] = now + 1
         if not hasattr(client, "creation_threshold"):
             client.group()
     identity = external_user(grant.user, repository.instance)
@@ -335,12 +351,16 @@ def sync_grant(grant, client, desired):
         raise RepositoryError("repository_member_identity_changed", 409)
     root = f"/projects/{quote(repository.external_id, safe='')}/members"
     suffix = quote(grant.external_user_id, safe="")
-    if desired and not manual:
-        group_member = client.optional(f"/groups/{client.group_id}/members/all/{suffix}")
-        if group_member and int(group_member.get("access_level", 0)) >= client.creation_threshold:
-            raise RepositoryError("execution_identity_has_group_creation_rights", 409)
-    direct = client.optional(root + "/" + suffix)
-    effective = client.optional(root + "/all/" + suffix)
+    check_group = desired and not manual
+    direct, effective = _read_member_access(client, root, suffix, check_group)
+    # Recheck the repository and permissions before any potential change. Invalidate
+    # before the request so a lost response cannot leave a reusable scope check.
+    may_grant = desired and not direct
+    may_modify = grant.managed and direct and (not desired or grant.applied_access != desired)
+    if verified_until is not None and not manual and (grant.adopt_requested or may_grant or may_modify):
+        verified_until.pop(repository.pk, None)
+        client.repository(repository.external_id)
+        direct, effective = _read_member_access(client, root, suffix, check_group)
     if grant.adopt_requested:
         if direct is None or int(direct["access_level"]) != grant.direct_access:
             raise RepositoryError("external_permission_changed_before_adoption", 409)
@@ -401,6 +421,7 @@ def sync_members(row, client):
     grants = RepositoryMemberGrant.objects.filter(
         repository__project=project, repository__registrations__isnull=True
     ).select_related("repository__instance", "user")
+    verified_until = {}
     for grant in grants:
         if grant.repository.instance_id != client.instance.pk:
             RepositoryMemberGrant.objects.filter(pk=grant.pk).update(
@@ -413,8 +434,9 @@ def sync_members(row, client):
         )
         before = (grant.status, grant.applied_access, grant.effective_access)
         try:
-            sync_grant(grant, client, desired)
+            sync_grant(grant, client, desired, verified_until=verified_until)
         except RepositoryError as error:
+            verified_until.pop(grant.repository_id, None)
             grant.status, grant.error_code = "error", error.code
             grant.save()
         if before != (grant.status, grant.applied_access, grant.effective_access):

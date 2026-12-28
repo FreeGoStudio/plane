@@ -19,7 +19,12 @@ from plane.db.models import (
     RepositoryIdentity,
     RepositoryManagementEvent,
 )
-from plane.singularity.repository_management import GitLabRepositoryManager, process_project, request_provisioning
+from plane.singularity.repository_management import (
+    GitLabRepositoryManager,
+    process_project,
+    request_provisioning,
+    sync_grant,
+)
 from plane.singularity.repository_transport import RepositoryError
 from . import test_repository_api as fixtures
 from .test_repository_api import login, endpoint
@@ -243,6 +248,124 @@ def test_group_policy_read_does_not_expand_project_lists(managed):
     assert client.creation_threshold == 40
 
 
+def test_repository_scope_reused_only_within_one_project_pass(managed):
+    alice, bob, repo, client = managed
+    link(alice, repo, 11)
+    link(bob, repo, 12)
+    initialize(managed)
+    assert len(client.projects) == 3
+    for _ in range(2):
+        client.calls.clear()
+        with patch("plane.singularity.repository_management.monotonic", return_value=100):
+            process_project(repo.project_id, client)
+        for user in ("11", "12"):
+            assert client.calls.count(("GET", f"/groups/7/members/all/{user}", None)) == len(client.projects)
+        for project_id in client.projects:
+            root = f"/projects/{project_id}"
+            assert client.calls.count(("GET", root, None)) == 1
+            for user in ("11", "12"):
+                assert client.calls.count(("GET", f"{root}/members/{user}", None)) == 1
+                assert client.calls.count(("GET", f"{root}/members/all/{user}", None)) == 1
+        assert all(method == "GET" for method, *_ in client.calls)
+
+
+def test_cached_scope_cannot_authorize_regrant_after_transfer(managed):
+    _, bob, repo, client = managed
+    link(bob, repo, 12)
+    initialize(managed)
+    del client.direct[("1", "12")]
+    client.calls.clear()
+    original = client.call
+
+    def transfer_after_read(method, path, *args, **kwargs):
+        if path == "/projects/1/members/all/12":
+            client.projects["1"]["namespace"]["id"] = 99
+        return original(method, path, *args, **kwargs)
+
+    with patch.object(client, "call", side_effect=transfer_after_read):
+        process_project(repo.project_id, client)
+    grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
+    assert grant.error_code == "repository_outside_managed_group"
+    assert ("1", "12") not in client.direct
+    assert not any(method != "GET" and path.startswith("/projects/1/") for method, path, _ in client.calls)
+
+
+@pytest.mark.parametrize("failure", [404, 503])
+def test_repository_scope_does_not_reuse_failed_read(managed, failure):
+    alice, bob, repo, client = managed
+    link(alice, repo, 11)
+    link(bob, repo, 12)
+    initialize(managed)
+    original = client.call
+    reads = 0
+
+    def fail_once(method, path, *args, **kwargs):
+        nonlocal reads
+        if path == "/projects/1":
+            reads += 1
+            if reads == 1:
+                raise RepositoryError("upstream_unavailable", failure)
+        return original(method, path, *args, **kwargs)
+
+    with patch.object(client, "call", side_effect=fail_once):
+        process_project(repo.project_id, client)
+    assert reads == 2
+    assert sorted(RepositoryMemberGrant.objects.filter(repository=repo).values_list("status", flat=True)) == [
+        "error",
+        "synced",
+    ]
+
+
+def test_repository_scope_expires_even_within_a_pass(managed):
+    alice, bob, repo, client = managed
+    link(alice, repo, 11)
+    link(bob, repo, 12)
+    initialize(managed)
+    client.calls.clear()
+    with patch("plane.singularity.repository_management.monotonic", side_effect=range(100, 200)):
+        process_project(repo.project_id, client)
+    assert client.calls.count(("GET", "/projects/1", None)) == 2
+
+
+@pytest.mark.parametrize("action", ["create", "update", "remove", "adopt"])
+def test_grant_changes_recheck_scope_and_invalidate_even_on_lost_response(managed, action):
+    _, bob, repo, client = managed
+    link(bob, repo, 12)
+    initialize(managed)
+    grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
+    verified = {}
+    sync_grant(grant, client, 40, verified_until=verified)
+    assert repo.pk in verified
+    if action == "create":
+        del client.direct[("1", "12")]
+    if action == "adopt":
+        grant.managed = False
+        grant.adopt_requested = True
+    client.calls.clear()
+    original = client.call
+
+    def lose_response(method, path, *args, **kwargs):
+        result = original(method, path, *args, **kwargs)
+        if method != "GET":
+            raise RepositoryError("upstream_unavailable", 503)
+        return result
+
+    with patch.object(client, "call", side_effect=lose_response):
+        if action == "adopt":
+            sync_grant(grant, client, 40, verified_until=verified)
+            assert grant.managed and not grant.adopt_requested
+        else:
+            with pytest.raises(RepositoryError, match="upstream_unavailable"):
+                sync_grant(grant, client, 0 if action == "remove" else 30, verified_until=verified)
+    assert repo.pk not in verified
+    calls = [(method, path) for method, path, _ in client.calls]
+    reread = calls.index(("GET", "/projects/1"))
+    assert ("GET", "/projects/1/members/12") in calls[reread + 1 :]
+    assert ("GET", "/projects/1/members/all/12") in calls[reread + 1 :]
+    if action != "adopt":
+        assert calls[-1][0] == {"create": "POST", "update": "PUT", "remove": "DELETE"}[action]
+
+
 def test_stable_grant_reads_both_levels_once_and_detects_external_changes_next_cycle(managed):
     _, bob, repo, client = managed
     link(bob, repo, 12)
@@ -291,18 +414,19 @@ def test_effective_access_read_failure_after_write_does_not_turn_retry_into_conf
     initialize(managed)
     ProjectMember.objects.filter(project=repo.project, member=bob).update(role=15, is_active=not remove)
     original = client.call
-    reads = 0
+    written = False
 
     def fail_readback(method, path, *args, **kwargs):
-        nonlocal reads
-        if path == "/projects/1/members/all/12":
-            reads += 1
-            if reads == 2:
-                raise RepositoryError("upstream_unavailable", 503)
+        nonlocal written
+        if method in ("PUT", "DELETE") and path == "/projects/1/members/12":
+            written = True
+        if written and path == "/projects/1/members/all/12":
+            raise RepositoryError("upstream_unavailable", 503)
         return original(method, path, *args, **kwargs)
 
     with patch.object(client, "call", side_effect=fail_readback):
         process_project(repo.project_id, client)
+    assert written
     grant = RepositoryMemberGrant.objects.get(repository=repo, user=bob)
     assert grant.status == "error" and grant.error_code == "upstream_unavailable"
     assert grant.applied_access == (None if remove else 30)
